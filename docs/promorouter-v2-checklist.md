@@ -102,6 +102,15 @@ La antigua RQ1 sobre el efecto del prompting por sí solo se elimina.
   ProMoRouter Lite de manera consistente. Explicar el alcance de los
   comparadores y que ambos oráculos usan recompensas observadas.
 
+- [x] Implementé y probé con datos sintéticos el [control Lite con prompt
+  fijo](../run_rq1_lite_fixed_prompt.py). Por semilla y λ ajusto un MLP
+  para cada prompt con el mismo criterio de Lite conjunto y selecciono
+  por recompensa en validación. Evalúo en test solo el prompt elegido.
+- [ ] Ejecutar el control en las cinco semillas y cotejarlo con las
+  corridas de Lite conjunto. Reportar diferencias pareadas y la elección
+  de prompt por semilla y régimen. Usaré el resultado para fijar el
+  alcance de la afirmación de RQ1 antes de priorizar corridas adicionales.
+
 ## 3. RQ2 — recompensa al incorporar modelos nuevos
 
 **¿Qué sistema obtiene mayor recompensa al incorporar modelos nuevos con
