@@ -60,7 +60,7 @@ existentes.
 
 - [x] Revisé la metarrevisión y los cuatro informes, junto con las respuestas
   de autor. Unifiqué las observaciones repetidas en las tareas de abajo y en
-  las dos RQ. [Discusión de ARR](https://openreview.net/forum?id=e2yVbty4We#discussion)
+  las tres RQ. [Discusión de ARR](https://openreview.net/forum?id=e2yVbty4We#discussion)
 
 | Prioridad | Observación | Qué haré para cerrarla |
 |---|---|---|
@@ -93,19 +93,14 @@ La antigua RQ1 sobre el efecto del prompting por sí solo se elimina.
   penalizaciones. Flat-MLP conjunto lideró los routers aprendidos en 0.1 y
   0.5 y quedó cerca de Edge-GNN en 0.9. El baseline histórico llamado
   GraphRouter-direct era un MLP que fijaba Direct (D-038).
-- [ ] Completar la comparación de v2 en pool cerrado. Los resultados 6→9
-  documentados abajo corresponden a generalización con candidatos retenidos.
-- [ ] Entrenar y evaluar las políticas de v2 para λ = 0.1, 0.5 y 0.9 tras
-  cerrar la arquitectura y el protocolo. Usaré esas corridas de pool cerrado
-  para la tabla principal de RQ1. Las corridas 6→9 quedan como evidencia de RQ2.
-- [ ] Completar la tabla con GraphRouter Direct, Flat-MLP, los controles
-  fijos actuales y ambos oráculos. Usar el mismo test y la misma definición
-  de recompensa en cada comparación. Documentar el alcance de los baselines
-  históricos de v1 que no estén en el runner actual.
-- [ ] Calcular ambos oráculos por consulta y por λ. Usar Direct para el
-  oráculo solo de modelo y todas las parejas elegibles para el oráculo
-  conjunto. Cuantificar el aumento de techo y cuánto captura el router en
-  test. Reportar diferencias pareadas y el espacio de acciones de cada fila.
+- [x] Completé la evaluación de v2 para las cinco semillas y los tres λ,
+  incluidos ambos oráculos. Verifiqué P, C y R por consulta. La
+  [tabla consolidada](rq1-closed-pool-results.md) reporta media y desviación
+  estándar. Para el manuscrito preparé una tabla de medias y tres tablas
+  de apéndice con desviación estándar.
+- [ ] Integrar las tablas LaTeX al manuscrito y aplicar el nombre
+  ProMoRouter Lite de manera consistente. Explicar el alcance de los
+  comparadores y que ambos oráculos usan recompensas observadas.
 
 ## 3. RQ2 — recompensa al incorporar modelos nuevos
 
@@ -127,9 +122,14 @@ consultas de soporte?**
   validación, usando seis ajustes con un modelo conocido retenido por vez.
   En empate uso el menor multiplicador. El ajuste definitivo usa los seis
   conocidos y se congela antes de puntuar los nueve candidatos.
-- [ ] Ejecutar Lite calibrado en A, B y C y verificar la comparación con
-  los resultados existentes. Reportar por separado el tiempo de selección
-  del multiplicador, el ajuste inicial y la incorporación en inferencia.
+- [x] Completé y verifiqué Lite calibrado en A, B y C. Lite actualizado
+  lidera en media. Lite calibrado supera al GNN conjunto en los tres
+  folds con pesos congelados y parte de una política de cero soporte
+  más fuerte. El peso elegido es cero en A/B. En C la recompensa cae
+  al aplicar la corrección, con un intervalo que incluye cero.
+- [ ] Integrar la tabla de RQ2 con P, C y R, resultados por fold y media
+  descriptiva. Documentar acciones disponibles, soporte usado, actualización
+  de pesos y tiempos de ajuste, validación, incorporación y scoring.
 
 ## 4. RQ3 — efecto del soporte con pesos congelados
 
@@ -141,13 +141,34 @@ consultas de soporte?**
 - [x] Verifiqué el cambio de recompensa y de decisiones. La recompensa del
   GNN conjunto aumenta en los tres folds y cambia la pareja global en
   todos. GraphRouter Direct cambia 85 de 121 decisiones en C.
-- [ ] Preparar la tabla del manuscrito con R sin y con soporte, ΔR,
-  incertidumbre y cambios de decisión. Explicitar 36 frente a 9 acciones
-  y 96 frente a 24 observaciones con las mismas ocho consultas.
-- [ ] Evaluar si el contraste de Lite con y sin soporte aporta evidencia
-  relevante para esta pregunta. Si lo incluyo, identificaré la actualización
-  de pesos y usaré un control de actualización con solo datos conocidos
-  e igual número de pasos si atribuyo el efecto al soporte.
+- [x] Verifiqué los extremos de Lite calibrado en los tres folds. La
+  calibración deja las decisiones intactas en A/B y cambia 22 en C.
+- [ ] Ejecutar la curva k ∈ {0, 2, 4, 6, 8} para los dos GNN y Lite
+  calibrado en A/B/C, con varias secuencias anidadas predefinidas y
+  compartidas. Mantener fijos checkpoint, pool, escala, test y el
+  multiplicador de Lite. Cotejar k = 0 y k = 8 con las corridas previas.
+- [ ] Presentar la curva de recompensa, dispersión entre subconjuntos,
+  cambios de decisión y concentración de la pareja dominante. Explicitar
+  36 frente a 9 acciones y 96 frente a 24 observaciones en k = 8.
+
+## 5. Cierre del manuscrito
+
+- [ ] Analizar perfiles de **elección** por tarea y λ en RQ1 y por fold en
+  RQ2. Comparar concentración, diversidad de parejas, uso de modelos
+  retenidos y cambios de prompt y modelo con las selecciones guardadas.
+- [ ] Cotejar el [apéndice de entradas textuales](rq2-prompts-and-descriptions.md)
+  con los packs de embeddings y registros originales de Morel. Confirmar
+  la cobertura de tokens de las estrategias multillamada.
+- [ ] Integrar las figuras de entrenamiento e inferencia y reescribir el
+  Algoritmo 1. Declarar las diferencias de coste y checkpoint entre los
+  protocolos de RQ1 y 6→9, y las diferencias frente a GraphRouter.
+- [ ] Cerrar la respuesta a ARR con enlaces a tablas, artefactos y
+  limitaciones. Los folds de RQ2/RQ3 comparten test y una semilla.
+- **Alcance adicional:** Consideraré semillas adicionales de RQ2/RQ3 si
+  necesito respaldar robustez entre splits, y un control con prompt fijo
+  fuerte si quiero aislar la contribución de poder elegir el prompt.
+  La latencia extremo a extremo, modelos propietarios y prompts nuevos
+  quedan como límites del estudio actual.
 
 ## Evidencia de la auditoría del coste
 
