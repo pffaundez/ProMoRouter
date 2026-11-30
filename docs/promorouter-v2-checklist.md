@@ -143,7 +143,12 @@ consultas de soporte?**
   todos. GraphRouter Direct cambia 85 de 121 decisiones en C.
 - [x] Verifiqué los extremos de Lite calibrado en los tres folds. La
   calibración deja las decisiones intactas en A/B y cambia 22 en C.
-- [ ] Ejecutar la curva k ∈ {0, 2, 4, 6, 8} para los dos GNN y Lite
+- [x] Implementé `--support-curve` en ambos runners y generé las figuras
+  con salidas sintéticas de A/B/C. Uso ocho rotaciones anidadas de una
+  permutación fija. Cada consulta aparece exactamente k veces entre los
+  ocho subconjuntos de tamaño k. Los extremos se evalúan una vez. Las
+  bandas muestran el rango entre subconjuntos.
+- [ ] Ejecutar en Morel la curva k ∈ {0, 2, 4, 6, 8} para los dos GNN y Lite
   calibrado en A/B/C, con varias secuencias anidadas predefinidas y
   compartidas. Mantener fijos checkpoint, pool, escala, test y el
   multiplicador de Lite. Cotejar k = 0 y k = 8 con las corridas previas.
