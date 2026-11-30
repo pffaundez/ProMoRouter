@@ -16,6 +16,7 @@ from router import graphrouter_joint as joint
 from router.data_validation import require_complete_action_space
 from router.graphrouter_official import EncoderDecoderNet
 from router.splits import load_or_create_splits
+from router.support_curve import curve_scores, summarize_curve, support_orders
 from train_graphrouter_joint_episodic import state_hash
 from train_graphrouter_joint_unseen import summarize
 import train_graphrouter_unseen as direct
@@ -205,6 +206,8 @@ def run(args):
     # Score all nine candidates before reading any held-out support outcomes.
     all_scores = {}
     metadata = {}
+    orders = support_orders(support_ids) if args.support_curve else None
+    intermediate = {}
     for name, net, score, visible in (
         ("joint_gnn", joint_net, score_joint, known_joint),
         ("graphrouter_direct", direct_net, score_direct, known_direct),
@@ -236,6 +239,12 @@ def run(args):
         begin = perf_counter()
         all_scores[name] = score(net, test, MODELS, observed)
         info["scoring_seconds"] = perf_counter() - begin
+        if orders is not None:
+            intermediate[name] = curve_scores(
+                orders, all_scores[name + "_zero"], all_scores[name],
+                lambda qids: score(net, test, MODELS,
+                                  visible + [edge for edge in extra if edge[0] in qids]),
+            )
         base = score(net, test, seen, visible)
         indices = [MODELS.index(model) for model in seen]
         if not torch.allclose(base, all_scores[name][:, :, indices], atol=1e-6, rtol=1e-6):
@@ -313,7 +322,12 @@ def run(args):
             delta_R=paired(eight, baseline, SEED),
         )
     primary = methods["joint_gnn"]["metrics"]
-    return dict(torch_version=torch.__version__,
+    curves = {name: summarize_curve(points, truth if name == "joint_gnn"
+                                    else truth[:, direct_index:direct_index+1],
+                                    MODELS, held, LAM)
+              for name, points in intermediate.items()}
+    return dict(support_orders=orders, support_curves=curves,
+                torch_version=torch.__version__,
                 protocol="unseen_6x3_v1", fold=args.fold, smoke=args.smoke, seed=SEED,
                 lambda_cost=LAM, device=str(device), upstream_commit=direct.UPSTREAM_SHA,
                 dataset_sha256=hashlib.sha256(raw).hexdigest(),
@@ -334,6 +348,7 @@ def main():
     parser.add_argument("--fold", choices=FOLDS, default="A")
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--support-curve", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
