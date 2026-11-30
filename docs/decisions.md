@@ -1313,3 +1313,29 @@ These are unresolved choices, not adopted decisions:
 - **RQ2. ¿Qué sistema obtiene mayor recompensa al incorporar modelos nuevos con consultas de soporte?** Reportaré primero la comparación con ocho consultas y el pool ampliado. Incluiré ProMoRouter v2, GraphRouter Direct, ProMoRouter Lite actualizado y las políticas fijas. Indicaré qué métodos actualizan pesos y cuántas observaciones usan.
 - **RQ3. ¿Cuánto aporta el soporte a los routers congelados al incorporar modelos nuevos?** Reportaré el contraste emparejado de 0 frente a 8 consultas para los dos GNN con checkpoint, candidatos y test fijos. Si el contraste de Lite aporta evidencia relevante, lo incluiré como comparación complementaria e indicaré que la condición con soporte actualiza sus pesos. Para atribuir su efecto específicamente a las observaciones nuevas, usaré un control de actualización con solo datos conocidos y el mismo presupuesto de pasos.
 - Este orden sustituye la asignación anterior de RQ2 y RQ3. RQ1 conserva la comparación en el pool conocido.
+
+### D-049 — Cerrar RQ2 y acotar lo pendiente para el manuscrito
+
+- **Fecha:** 2026-11-30.
+- **RQ1:** Cerré la evaluación del pool conocido con cinco semillas y tres
+  regímenes de coste. Lite lidera en recompensa media. El GNN conjunto queda
+  por debajo de Lite con las mismas 36 acciones. Presentaré ambos como
+  variantes de la formulación conjunta, con la tabla principal y su apéndice.
+- **RQ2:** Completé A, B y C con ocho consultas de soporte, incluido Lite
+  calibrado con pesos congelados. Lite actualizado lidera en recompensa
+  media. Lite calibrado supera al GNN conjunto en los tres folds con los
+  mismos candidatos y observaciones. Su ventaja ya aparece con cero soporte.
+  La validación elige corrección cero en A y B. En C, la corrección cambia
+  22 decisiones y reduce la recompensa media, con incertidumbre que incluye
+  cero. Cierro las corridas de RQ2 con este alcance.
+- **RQ3:** Conservo el contraste emparejado 0 vs. 8 ya completado. Completaré
+  la curva con k = 0, 2, 4, 6 y 8 para Joint GNN, GraphRouter Direct y Lite
+  calibrado. Fijaré checkpoint, test, pool, escala y multiplicador por fold.
+  Compartiré entre routers varias secuencias anidadas predefinidas. Reportaré
+  recompensa, dispersión entre subconjuntos, decisiones que cambian y
+  concentración. Los extremos de la curva se cotejarán con las corridas previas.
+- **Cierre:** Priorizaré los perfiles de elección, la tabla de RQ2, la curva
+  de RQ3, la trazabilidad de los textos y tokens de Morel, y la redacción
+  metodológica y de la respuesta a ARR. El [checklist](promorouter-v2-checklist.md)
+  distingue esas tareas de los experimentos adicionales condicionados a
+  ampliar las afirmaciones del paper.
