@@ -14,6 +14,7 @@ from audit_graphrouter_joint_fixed import paired
 from router import graphrouter_joint as joint
 from router.data_validation import require_complete_action_space
 from router.splits import load_or_create_splits
+from router.support_curve import curve_scores, summarize_curve, support_orders
 from run_rq1_closed_pool import fit_flat, validation_reward
 from run_unseen_6x3 import FOLDS, LAM, SEED, SUPPORT_SIZE, mlp_features, mlp_score, utility
 from train_graphrouter_joint_episodic import state_hash
@@ -113,6 +114,14 @@ def run(args):
     correction = residuals(net, support, held, tables, lo, span, device)
     scores_eight = calibrate(scores_zero, MODELS, held, correction, weight)
     incorporation_seconds = perf_counter() - start
+    orders = support_orders(support_ids) if args.support_curve else None
+    intermediate = None
+    if orders is not None:
+        def score_subset(qids):
+            subset = [row for row in support if row["qid"] in qids]
+            shift = residuals(net, subset, held, tables, lo, span, device)
+            return calibrate(scores_zero, MODELS, held, shift, weight)
+        intermediate = curve_scores(orders, scores_zero, scores_eight, score_subset)
     if state_hash(net.state_dict()) != checkpoint:
         raise RuntimeError("Frozen Lite checkpoint changed")
     indices = [MODELS.index(model) for model in seen]
@@ -128,6 +137,9 @@ def run(args):
         metrics["held_out_counts"] = {m: metrics["model_counts"].get(m, 0) for m in held}
     changes = int((scores_zero.flatten(1).argmax(1) != scores_eight.flatten(1).argmax(1)).sum())
     return dict(
+        support_orders=orders,
+        support_curves={"lite_calibrated": summarize_curve(intermediate, truth, MODELS, held, LAM)}
+        if intermediate is not None else {},
         protocol="rq2_lite_frozen_calibration_v1", fold=args.fold, seed=SEED,
         lambda_cost=LAM, smoke=args.smoke, device=str(device), torch_version=torch.__version__,
         dataset_sha256=hashlib.sha256(raw).hexdigest(),
@@ -155,6 +167,7 @@ def main():
     parser.add_argument("--split-manifest", type=Path, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--support-curve", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists() or not args.split_manifest.is_file():
