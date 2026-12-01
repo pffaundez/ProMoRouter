@@ -18,11 +18,12 @@ from run_unseen_6x3 import fit_graph, mlp_epoch, mlp_features, mlp_score
 from train_graphrouter_joint_unseen import summarize
 import train_graphrouter_unseen as direct
 from train_router_flat_mlp_qnorm import FlatActionMLP
-from train_router_support_graph import MODELS, PROMPTS, load_table
+from train_router_support_graph import MODELS, PROMPTS, load_table, select_support
 
 LAMBDAS = (0.1, 0.5, 0.9)
 PATIENCE = 18
 MIN_DELTA = 1e-6
+HYBRID_WEIGHTS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)
 DIRECT = PROMPTS.index("direct")
 LOG_DIR = Path("interaction_logs/grpp_il_v1")
 
@@ -73,8 +74,8 @@ def fit_and_score(fit, val, test, fit_values, val_values, tables, lam, args):
     joint_edges = joint.make_visible(fit, PROMPTS, MODELS, fit_values, lam)
     direct_edges = direct.make_visible(fit, MODELS, fit_values[:, DIRECT], lam)
 
-    def score_joint(net, rows):
-        return joint.evaluate_scores(net, fit, rows, PROMPTS, MODELS, tables, joint_edges, device)
+    def score_joint(net, rows, visible=joint_edges):
+        return joint.evaluate_scores(net, fit, rows, PROMPTS, MODELS, tables, visible, device)
 
     def score_direct(net, rows):
         return direct.evaluate_scores(net, fit, rows, MODELS, direct_tables, direct_edges, device)
@@ -89,6 +90,13 @@ def fit_and_score(fit, val, test, fit_values, val_values, tables, lam, args):
         graph_epochs, device, **config,
     )
     scores = {"joint_gnn": score_joint(net, test)}
+    hybrid = None
+    if getattr(args, "hybrid", False):
+        support_ids = select_support({row["qid"] for row in fit}, 8, args.seed)
+        masked = [edge for edge in joint_edges if edge[0] not in support_ids]
+        val_delta = score_joint(net, val) - score_joint(net, val, masked)
+        test_delta = scores["joint_gnn"] - score_joint(net, test, masked)
+
     torch.manual_seed(args.seed)
     net, direct_epoch = fit_graph(
         direct.graph_inputs(fit, [], MODELS, direct_tables, direct_edges, device),
@@ -104,7 +112,18 @@ def fit_and_score(fit, val, test, fit_values, val_values, tables, lam, args):
         1 if args.smoke else 80, args.seed, device,
     )
     scores["flat_mlp"] = mlp_score(net, mlp_features(test, MODELS, tables, device))
-    return scores, dict(joint_gnn=graph_epoch, graphrouter_direct=direct_epoch, flat_mlp=flat_epoch)
+    if getattr(args, "hybrid", False):
+        val_base = mlp_score(net, val_x)
+        evidence = {weight: validation_reward(val_base + weight * val_delta, val_values, lam)
+                    for weight in HYBRID_WEIGHTS}
+        weight = max(HYBRID_WEIGHTS, key=evidence.__getitem__)
+        scores["lite_gnn_hybrid"] = scores["flat_mlp"] + weight * test_delta
+        hybrid = dict(weight=weight, validation_R_by_weight=evidence,
+                      training_support_qids=sorted(support_ids),
+                      restored_edges=len(joint_edges) - len(masked))
+    return (scores, dict(joint_gnn=graph_epoch, graphrouter_direct=direct_epoch,
+                         flat_mlp=flat_epoch), hybrid)
+
 
 
 def evaluate(test, truth, val_values, scores, lo, span, lam, seed):
@@ -162,11 +181,16 @@ def run(args):
                    for lam in LAMBDAS}
     truth = joint.action_data(test, PROMPTS, MODELS, lo, span)
     regimes = {}
-    for lam, (scores, best_epochs) in predictions.items():
+    for lam, (scores, best_epochs, hybrid) in predictions.items():
         candidate_scores = {name: values.tolist() for name, values in scores.items()}
         methods, comparisons = evaluate(test, truth, val_values, scores, lo, span, lam, args.seed)
         regimes[str(lam)] = dict(methods=methods, comparisons=comparisons,
                                  best_epochs=best_epochs, learned_candidate_scores=candidate_scores)
+        if hybrid is not None:
+            regimes[str(lam)]["hybrid"] = hybrid
+            regimes[str(lam)]["hybrid_minus_lite"] = paired(
+                methods["lite_gnn_hybrid"], methods["flat_mlp"], args.seed
+            )
     return dict(protocol="rq1_closed_pool_v2", seed=args.seed, device=args.device, smoke=args.smoke,
                 dataset_sha256=hashlib.sha256(raw).hexdigest(),
                 split_manifest_sha256=hashlib.sha256(args.split_manifest.read_bytes()).hexdigest(),
@@ -184,6 +208,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--hybrid", action="store_true", help="Evaluate a Lite + GNN score correction")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists() or not args.split_manifest.is_file():
