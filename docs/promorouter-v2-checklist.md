@@ -165,6 +165,13 @@ consultas de soporte?**
   cambios de decisión y concentración de la pareja dominante. Explicitar
   36 frente a 9 acciones y 96 frente a 24 observaciones en k = 8.
 
+- [ ] Completar RQ2 y RQ3 para λ = 0.1 y 0.5. Usaré `--lambda-cost`
+  en ambos runners con los mismos folds y subconjuntos de soporte.
+  Reajustaré los routers, controles y calibración para cada objetivo.
+  Mantendré el criterio de selección de checkpoints y la escala de coste
+  del protocolo 6→9. Reutilizaré las corridas completadas de λ = 0.9.
+  Reportaré k = 8 en RQ2 y la curva completa por régimen en RQ3.
+
 ## 5. Cierre del manuscrito
 
 - [ ] Analizar perfiles de **elección** por tarea y λ en RQ1 y por fold en
