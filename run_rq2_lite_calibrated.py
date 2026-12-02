@@ -25,21 +25,21 @@ WEIGHTS = (0.0, 0.25, 0.5, 0.75, 1.0)
 DATASET = Path("interaction_logs/grpp_il_v1/router_bipartite_qnorm_complete.jsonl")
 
 
-def fit_lite(fit, validation, pool, tables, lo, span, epochs, device):
+def fit_lite(fit, validation, pool, tables, lo, span, epochs, device, lam):
     train_values = joint.action_data(fit, PROMPTS, pool, lo, span)
     validation_values = joint.action_data(validation, PROMPTS, pool, lo, span)
     validation_x = mlp_features(validation, pool, tables, device)
     return fit_flat(
         mlp_features(fit, pool, tables, device),
-        utility(train_values).to(device),
-        lambda net: validation_reward(mlp_score(net, validation_x), validation_values, LAM),
+        utility(train_values, lam).to(device),
+        lambda net: validation_reward(mlp_score(net, validation_x), validation_values, lam),
         epochs, SEED, device,
     )
 
 
-def residuals(net, support, pool, tables, lo, span, device):
+def residuals(net, support, pool, tables, lo, span, device, lam):
     scores = mlp_score(net, mlp_features(support, pool, tables, device))
-    observed = utility(joint.action_data(support, PROMPTS, pool, lo, span))
+    observed = utility(joint.action_data(support, PROMPTS, pool, lo, span), lam)
     return (observed - scores).mean(0)
 
 
@@ -50,19 +50,19 @@ def calibrate(scores, pool, held, residual, weight):
     return corrected
 
 
-def select_weight(fit, validation, support, seen, tables, epochs, device):
+def select_weight(fit, validation, support, seen, tables, epochs, device, lam):
     evidence = {}
     for pseudo in seen:
         fit_pool = tuple(model for model in seen if model != pseudo)
         lo, hi = joint.cost_reference(fit, fit_pool)
         span = hi - lo
-        net, epoch = fit_lite(fit, validation, fit_pool, tables, lo, span, epochs, device)
-        residual = residuals(net, support, (pseudo,), tables, lo, span, device)
+        net, epoch = fit_lite(fit, validation, fit_pool, tables, lo, span, epochs, device, lam)
+        residual = residuals(net, support, (pseudo,), tables, lo, span, device, lam)
         scores = mlp_score(net, mlp_features(validation, seen, tables, device))
         truth = joint.action_data(validation, PROMPTS, seen, lo, span)
         values = {
             str(weight): validation_reward(
-                calibrate(scores, seen, (pseudo,), residual, weight), truth, LAM
+                calibrate(scores, seen, (pseudo,), residual, weight), truth, lam
             )
             for weight in WEIGHTS
         }
@@ -77,6 +77,7 @@ def select_weight(fit, validation, support, seen, tables, epochs, device):
 
 
 def run(args):
+    lam = getattr(args, "lambda_cost", LAM)
     raw = (args.data_root / DATASET).read_bytes()
     rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
     qids = {row["qid"] for row in rows}
@@ -101,17 +102,17 @@ def run(args):
     epochs = 1 if args.smoke else 80
 
     start = perf_counter()
-    weight, average, evidence = select_weight(fit, validation, support, seen, tables, epochs, device)
+    weight, average, evidence = select_weight(fit, validation, support, seen, tables, epochs, device, lam)
     tuning_seconds = perf_counter() - start
     start = perf_counter()
-    net, epoch = fit_lite(fit, validation, seen, tables, lo, span, epochs, device)
+    net, epoch = fit_lite(fit, validation, seen, tables, lo, span, epochs, device, lam)
     fit_seconds = perf_counter() - start
     checkpoint = state_hash(net.state_dict())
     start = perf_counter()
     scores_zero = mlp_score(net, mlp_features(test, MODELS, tables, device))
     scoring_seconds = perf_counter() - start
     start = perf_counter()
-    correction = residuals(net, support, held, tables, lo, span, device)
+    correction = residuals(net, support, held, tables, lo, span, device, lam)
     scores_eight = calibrate(scores_zero, MODELS, held, correction, weight)
     incorporation_seconds = perf_counter() - start
     orders = support_orders(support_ids) if args.support_curve else None
@@ -119,7 +120,7 @@ def run(args):
     if orders is not None:
         def score_subset(qids):
             subset = [row for row in support if row["qid"] in qids]
-            shift = residuals(net, subset, held, tables, lo, span, device)
+            shift = residuals(net, subset, held, tables, lo, span, device, lam)
             return calibrate(scores_zero, MODELS, held, shift, weight)
         intermediate = curve_scores(orders, scores_zero, scores_eight, score_subset)
     if state_hash(net.state_dict()) != checkpoint:
@@ -131,17 +132,17 @@ def run(args):
         raise ValueError("Nonfinite Lite scores")
 
     truth = joint.action_data(test, PROMPTS, MODELS, lo, span)
-    zero = summarize(test, scores_zero, truth, MODELS, LAM)
-    eight = summarize(test, scores_eight, truth, MODELS, LAM)
+    zero = summarize(test, scores_zero, truth, MODELS, lam)
+    eight = summarize(test, scores_eight, truth, MODELS, lam)
     for metrics in (zero, eight):
         metrics["held_out_counts"] = {m: metrics["model_counts"].get(m, 0) for m in held}
     changes = int((scores_zero.flatten(1).argmax(1) != scores_eight.flatten(1).argmax(1)).sum())
     return dict(
         support_orders=orders,
-        support_curves={"lite_calibrated": summarize_curve(intermediate, truth, MODELS, held, LAM)}
+        support_curves={"lite_calibrated": summarize_curve(intermediate, truth, MODELS, held, lam)}
         if intermediate is not None else {},
         protocol="rq2_lite_frozen_calibration_v1", fold=args.fold, seed=SEED,
-        lambda_cost=LAM, smoke=args.smoke, device=str(device), torch_version=torch.__version__,
+        lambda_cost=lam, smoke=args.smoke, device=str(device), torch_version=torch.__version__,
         dataset_sha256=hashlib.sha256(raw).hexdigest(),
         split_manifest_sha256=hashlib.sha256(args.split_manifest.read_bytes()).hexdigest(),
         train_qids=sorted(tr - support_ids), validation_qids=sorted(va),
@@ -162,6 +163,7 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lambda-cost", type=float, choices=(0.1, 0.5, 0.9), default=LAM)
     parser.add_argument("--fold", choices=FOLDS, required=True)
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--split-manifest", type=Path, required=True)
