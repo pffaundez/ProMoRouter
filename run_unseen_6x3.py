@@ -102,18 +102,19 @@ def mlp_score(net, x):
     return net.eval()(x).cpu()
 
 
-def utility(data):
-    return data[..., 0] - LAM * data[..., 1]
+def utility(data, lam=LAM):
+    return data[..., 0] - lam * data[..., 1]
 
 
-def fixed_action(rows, actions, lo, span):
+def fixed_action(rows, actions, lo, span, lam=LAM):
     def average(action):
-        return sum(reward(row, action, lo, span, LAM) for row in rows) / len(rows)
+        return sum(reward(row, action, lo, span, lam) for row in rows) / len(rows)
     ranked = max(actions, key=average)
     return ranked, average(ranked)
 
 
 def run(args):
+    lam = getattr(args, "lambda_cost", LAM)
     device = torch.device(args.device)
     raw = (args.data_root / "interaction_logs/grpp_il_v1/router_bipartite_qnorm_complete.jsonl").read_bytes()
     rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
@@ -149,8 +150,8 @@ def run(args):
     direct_index = PROMPTS.index("direct")
     direct_prompts = ("direct",)
     direct_tables = (tables[0], tables[1], tables[3])
-    known_joint = joint.make_visible(context, PROMPTS, seen, known, LAM)
-    known_direct = direct.make_visible(context, seen, known[:, direct_index], LAM)
+    known_joint = joint.make_visible(context, PROMPTS, seen, known, lam)
+    known_direct = direct.make_visible(context, seen, known[:, direct_index], lam)
 
     def score_joint(net, targets, pool, visible):
         return joint.evaluate_scores(net, context, targets, PROMPTS, pool, tables, visible, device)
@@ -162,12 +163,12 @@ def run(args):
         print(f"Fitting {name}", flush=True)
         torch.manual_seed(SEED)
         begin = perf_counter()
-        expected, _ = joint.best_action_labels(val_values, LAM)
+        expected, _ = joint.best_action_labels(val_values, lam)
         def validate(net):
             scores = score(net, validation, seen, visible).flatten(1)
             return direct.macro_f1(expected, scores.argmax(1), scores.shape[1])
         net, epoch = fit_graph(get_inputs(), values, fit_mask, validate,
-                               1 if args.smoke else 1000, device)
+                               1 if args.smoke else 1000, device, lam=lam)
         return net, {"fit_seconds": perf_counter() - begin, "best_epoch": epoch}
 
     joint_net, joint_info = fit_method(
@@ -183,9 +184,9 @@ def run(args):
     torch.manual_seed(SEED)
     rng = torch.Generator().manual_seed(SEED)
     train_x = mlp_features(fit, seen, tables, device)
-    train_r = utility(known[fit_mask]).to(device)
+    train_r = utility(known[fit_mask], lam).to(device)
     val_x = mlp_features(validation, seen, tables, device)
-    val_r = utility(val).flatten(1)
+    val_r = utility(val, lam).flatten(1)
     mlp = FlatActionMLP(train_x.shape[-1]).to(device)
     optimizer = torch.optim.AdamW(mlp.parameters(), lr=5e-4, weight_decay=1e-4)
     best_reward, stale = float("-inf"), 0
@@ -230,9 +231,9 @@ def run(args):
         before = state_hash(net.state_dict())
         begin = perf_counter()
         if name == "joint_gnn":
-            extra = joint.make_visible(support, PROMPTS, held, support_truth, LAM)
+            extra = joint.make_visible(support, PROMPTS, held, support_truth, lam)
         else:
-            extra = direct.make_visible(support, held, support_truth[:, direct_index], LAM)
+            extra = direct.make_visible(support, held, support_truth[:, direct_index], lam)
         observed = visible + extra
         info['checkpoint_sha256'] = before
         info.update(incorporation_seconds=perf_counter() - begin, support_actions=len(extra))
@@ -259,7 +260,7 @@ def run(args):
     # The per-query loss on support includes known and new actions together.
     begin = perf_counter()
     support_x = mlp_features(support, MODELS, tables, device)
-    support_r = utility(joint.action_data(support, PROMPTS, MODELS, lo, span)).to(device)
+    support_r = utility(joint.action_data(support, PROMPTS, MODELS, lo, span), lam).to(device)
     optimizer = torch.optim.AdamW(mlp.parameters(), lr=5e-4, weight_decay=1e-4)
     for _ in range(MLP_UPDATE_EPOCHS):
         for i in torch.randperm(len(fit) + len(support), generator=rng).tolist():
@@ -277,10 +278,10 @@ def run(args):
     metadata["flat_mlp_adapted"] = mlp_info
 
     begin = perf_counter()
-    fixed_known, _ = fixed_action(validation, [(p, m) for p in PROMPTS for m in seen], lo, span)
+    fixed_known, _ = fixed_action(validation, [(p, m) for p in PROMPTS for m in seen], lo, span, lam)
     fixed_fit_seconds = perf_counter() - begin
     begin = perf_counter()
-    fixed_adapted, _ = fixed_action(support, [fixed_known] + [(p, m) for p in PROMPTS for m in held], lo, span)
+    fixed_adapted, _ = fixed_action(support, [fixed_known] + [(p, m) for p in PROMPTS for m in held], lo, span, lam)
     fixed_adaptation_seconds = perf_counter() - begin
     for name, action in (("fixed_known", fixed_known), ("fixed_adapted", fixed_adapted)):
         begin = perf_counter()
@@ -299,10 +300,10 @@ def run(args):
         if not torch.isfinite(scores).all():
             raise RuntimeError(f"{name} produced nonfinite scores")
         if prompts == direct_prompts:
-            result = direct.summarize(test, scores[:, 0], observed[:, 0], MODELS, LAM)
+            result = direct.summarize(test, scores[:, 0], observed[:, 0], MODELS, lam)
             result["pair_counts"] = {f"direct|{model}": count for model, count in result["model_counts"].items()}
         else:
-            result = summarize(test, scores, observed, MODELS, LAM)
+            result = summarize(test, scores, observed, MODELS, lam)
         result["held_out_counts"] = {m: result["model_counts"].get(m, 0) for m in held}
         methods[name] = dict(metrics=result, **metadata[name], candidate_scores=scores.tolist())
 
@@ -324,12 +325,12 @@ def run(args):
     primary = methods["joint_gnn"]["metrics"]
     curves = {name: summarize_curve(points, truth if name == "joint_gnn"
                                     else truth[:, direct_index:direct_index+1],
-                                    MODELS, held, LAM)
+                                    MODELS, held, lam)
               for name, points in intermediate.items()}
     return dict(support_orders=orders, support_curves=curves,
                 torch_version=torch.__version__,
                 protocol="unseen_6x3_v1", fold=args.fold, smoke=args.smoke, seed=SEED,
-                lambda_cost=LAM, device=str(device), upstream_commit=direct.UPSTREAM_SHA,
+                lambda_cost=lam, device=str(device), upstream_commit=direct.UPSTREAM_SHA,
                 dataset_sha256=hashlib.sha256(raw).hexdigest(),
                 split_manifest_sha256=hashlib.sha256(args.split_manifest.read_bytes()).hexdigest(),
                 train_qids=sorted(train_ids-support_ids), support_qids=sorted(support_ids),
@@ -345,6 +346,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--split-manifest", type=Path, required=True)
+    parser.add_argument("--lambda-cost", type=float, choices=(0.1, 0.5, 0.9), default=LAM)
     parser.add_argument("--fold", choices=FOLDS, default="A")
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
