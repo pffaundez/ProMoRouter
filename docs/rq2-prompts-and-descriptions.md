@@ -25,6 +25,40 @@ available through their description embeddings. With eight support queries,
 the observed interactions enter the inference graph as edge attributes
 `[R, C, P]`.
 
+## Model holdout folds and their roles
+
+Each fold changes which three LLMs are held out. The query partitions and
+prompt inventory are shared across folds. Each of the nine LLMs is held out
+once and is known in the other two folds.
+
+| Fold | Six known LLMs | Three held-out LLMs | Experimental role |
+|---|---|---|---|
+| A | `qwen2.5-7b`, `llama3.1-8b`, `yi-34b`, `codellama-34b`, `mixtral-8x7b`, `qwen2.5-72b` | `qwen2.5-14b`, `mistral-7b`, `llama3.1-70b` | Development fold used to check the end-to-end pipeline. Qwen2.5-14B had already been used in the earlier 8→9 pilot. |
+| B | `mistral-7b`, `llama3.1-8b`, `qwen2.5-14b`, `codellama-34b`, `llama3.1-70b`, `qwen2.5-72b` | `qwen2.5-7b`, `yi-34b`, `mixtral-8x7b` | Evaluation with a different held-out trio under the protocol established in A. |
+| C | `mistral-7b`, `qwen2.5-7b`, `qwen2.5-14b`, `yi-34b`, `mixtral-8x7b`, `llama3.1-70b` | `llama3.1-8b`, `codellama-34b`, `qwen2.5-72b` | Evaluation with the remaining held-out trio under the same protocol, completing holdout coverage of all nine LLMs. |
+
+All folds use `direct`, `cot`, `decompose`, and `selfcheck` for the
+joint routers. Their action space grows from 24 pairs during initial
+fitting to 36 at evaluation. GraphRouter Direct uses only `direct`,
+so its action space grows from six to nine models. B and C extend
+coverage across model identities. The folds share one query split and
+the same test queries, so their results are dependent.
+
+| Query partition | Count | Role within each fold |
+|---|---:|---|
+| Fitting | 549 | Fit the initial routers using outcomes from the six known LLMs. Fit the shared cost scale on their Direct actions. |
+| Support | 8 | Reserve these queries from the fitting targets. Known-model outcomes remain available as graph context. After initial fitting and model selection, reveal held-out outcomes on these queries for incorporation. At eight queries, joint routers have 96 held-out prompt–model observations and GraphRouter Direct uses 24. |
+| Validation | 119 | Select the initial checkpoints using known-model outcomes. When tuning frozen Lite's correction, simulate holdouts within the known pool. Outcomes from the three actual held-out LLMs stay outside validation. |
+| Test | 121 | Score actions with all nine LLMs available. Use observed test outcomes to evaluate the selected actions after scoring. |
+
+RQ2 compares reward in the expanded pool at eight support queries. RQ3
+varies the support budget over 0, 2, 4, 6, and 8 queries within each fold,
+with the same candidates, frozen checkpoints, cost scale, and test.
+At zero queries, held-out LLMs already enter through their description
+embeddings. The unit held out in A, B, and C is the LLM identity.
+
+See the [6→9 protocol](unseen-6x3-comparison.md) and [runner](../run_unseen_6x3.py).
+
 ## Generation templates
 
 Source: [prompt_templates.yaml](../configs/prompt_templates.yaml).
