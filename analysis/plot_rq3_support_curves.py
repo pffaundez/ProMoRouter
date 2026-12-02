@@ -26,11 +26,16 @@ MATCH = ("dataset_sha256", "split_manifest_sha256", "seed", "lambda_cost", "fold
 
 def records(root):
     by_fold = {}
+    objective = None
     for fold in ("A", "B", "C"):
         graph, lite = [
             json.loads((root / kind / f"fold_{fold}" / "results.json").read_text())
             for kind in ("gnn", "lite")
         ]
+        if objective is None:
+            objective = graph["lambda_cost"]
+        elif objective != graph["lambda_cost"]:
+            raise ValueError("All folds in a figure must use the same lambda")
         if graph["fold"] != fold or any(graph[key] != lite[key] for key in MATCH):
             raise ValueError(f"Run provenance mismatch for fold {fold}")
         if graph["smoke"] != lite["smoke"]:
@@ -55,10 +60,10 @@ def records(root):
                 if abs(curve[str(k)][0]["R"] - endpoint) > 1e-9:
                     raise ValueError(f"Endpoint mismatch for {fold}/{name}/k={k}")
         by_fold[fold] = curves
-    return by_fold
+    return by_fold, objective
 
 
-def plot(folds, output):
+def plot(folds, output, objective):
     fig, panels = plt.subplots(3, 3, figsize=(11, 8), sharex=True)
     for col, (fold, curves) in enumerate(folds.items()):
         panels[0, col].set_title(f"Fold {fold}")
@@ -80,7 +85,8 @@ def plot(folds, output):
                 ax.set_xlabel("Support queries (k)")
     handles, labels = panels[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=3, frameon=False)
-    fig.tight_layout(rect=(0, 0.055, 1, 1))
+    fig.suptitle(f"Support-budget ablation ($\\lambda = {objective:g}$)")
+    fig.tight_layout(rect=(0, 0.055, 1, 0.96))
     output.mkdir(parents=True, exist_ok=True)
     for extension in ("pdf", "png"):
         fig.savefig(output / f"rq3-support-curves.{extension}", dpi=220)
@@ -92,4 +98,5 @@ if __name__ == "__main__":
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    plot(records(args.input), args.output)
+    folds, objective = records(args.input)
+    plot(folds, args.output, objective)
