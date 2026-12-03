@@ -1,4 +1,4 @@
-"""Train RTR and compare it against frozen RQ1 results."""
+"""Evaluate RTR or factorial routing against frozen RQ1 results."""
 
 import argparse
 import hashlib
@@ -16,10 +16,10 @@ from audit_graphrouter_joint_fixed import paired
 from router.graphrouter_joint import action_data
 from router.data_validation import require_complete_action_space
 from router.splits import load_or_create_splits
-from run_rq1_closed_pool import LOG_DIR, LAMBDAS, cost_bounds, validation_reward
-from run_unseen_6x3 import mlp_features
+from run_rq1_closed_pool import LOG_DIR, LAMBDAS, MIN_DELTA, cost_bounds, rewards, validation_reward
+from run_unseen_6x3 import mlp_epoch, mlp_features
 from train_graphrouter_joint_unseen import summarize
-from train_router_support_graph import MODELS, PROMPTS, load_table
+from train_router_support_graph import MODELS, PROMPTS, load_table, vector
 
 
 def digest(path):
@@ -117,6 +117,81 @@ def rtr_predictions(fit, validation, test, tables, lo, hi, args):
     return predictions
 
 
+class FactorialRouter(nn.Module):
+    """Additive query preferences plus a query-conditioned low-rank interaction."""
+
+    def __init__(self, feature_dims, interaction_rank):
+        super().__init__()
+        self.feature_dims = feature_dims
+        self.rank = interaction_rank
+        query_dim, prompt_dim, model_dim = feature_dims
+        self.query = nn.Sequential(nn.Linear(query_dim, 64), nn.GELU())
+        self.prompt_preference = nn.Linear(prompt_dim, 64)
+        self.model_preference = nn.Linear(model_dim, 64)
+        if self.rank:
+            self.query_gate = nn.Linear(64, self.rank)
+            self.prompt_factor = nn.Linear(prompt_dim, self.rank)
+            self.model_factor = nn.Linear(model_dim, self.rank)
+
+    def forward(self, features):
+        query, prompt, model = features.split(self.feature_dims, dim=-1)
+        query_state = self.query(query[..., :1, :1, :])
+        prompt = prompt[..., :, :1, :]
+        model = model[..., :1, :, :]
+        scores = ((query_state * self.prompt_preference(prompt)).sum(-1)
+                  + (query_state * self.model_preference(model)).sum(-1)) / 8
+        if self.rank:
+            factors = (self.query_gate(query_state).tanh() * self.prompt_factor(prompt)
+                       * self.model_factor(model))
+            scores = scores + factors.sum(-1) / self.rank ** 0.5
+        return scores
+
+
+def factorial_predictions(fit, validation, test, tables, lo, hi, args):
+    device = torch.device(args.device)
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(True)
+    fit_x, val_x, test_x = [mlp_features(rows, MODELS, tables, device)
+                            for rows in (fit, validation, test)]
+    dims = (vector(tables[0], fit[0]["qid"], ()).numel(),
+            vector(tables[2], PROMPTS[0], PROMPTS).numel(),
+            vector(tables[3], MODELS[0], MODELS).numel())
+    fit_y, val_y = [action_data(rows, PROMPTS, MODELS, lo, hi - lo).to(device)
+                    for rows in (fit, validation)]
+    predictions = {}
+    for lam in LAMBDAS:
+        train_reward = rewards(fit_y, lam)
+        predictions[lam] = {}
+        for name, rank in (("additive", 0), ("factorial", 8)):
+            torch.manual_seed(args.seed)
+            rng = torch.Generator().manual_seed(args.seed)
+            net = FactorialRouter(dims, rank).to(device)
+            optimizer = torch.optim.AdamW(net.parameters(), lr=0.0005, weight_decay=0.0001)
+            best_reward, stale = -float("inf"), 0
+            for epoch in range(1, (1 if args.smoke else 80) + 1):
+                mlp_epoch(net, optimizer, fit_x, train_reward, rng)
+                with torch.no_grad():
+                    reward = validation_reward(net.eval()(val_x), val_y, lam)
+                if reward > best_reward + MIN_DELTA:
+                    best_reward, best_epoch, stale = reward, epoch, 0
+                    weights = deepcopy(net.state_dict())
+                else:
+                    stale += 1
+                if stale >= args.patience:
+                    break
+            if not torch.isfinite(torch.tensor(best_reward)):
+                raise ValueError(f"No finite validation reward for {name}, lambda {lam}")
+            net.load_state_dict(weights)
+            with torch.no_grad():
+                scores = net.eval()(test_x).cpu()
+            if not torch.isfinite(scores).all():
+                raise ValueError(f"Nonfinite {name} scores for lambda {lam}")
+            predictions[lam][name] = (
+                scores, dict(best_epoch=best_epoch, validation_R=best_reward, interaction_rank=rank)
+            )
+    return predictions
+
+
 def run(args):
     lite = json.loads(args.lite_result.read_text())
     path = args.data_root / LOG_DIR / "router_bipartite_qnorm_complete.jsonl"
@@ -155,7 +230,9 @@ def run(args):
 
     fit_rows, val_rows = ([row for row in rows if row["qid"] in qids]
                           for qids in (train, val))
-    predictions = rtr_predictions(fit_rows, val_rows, test_rows, tables, lo, hi, args)
+    factorial_mode = args.experiment == "factorial"
+    fit_predict = factorial_predictions if factorial_mode else rtr_predictions
+    predictions = fit_predict(fit_rows, val_rows, test_rows, tables, lo, hi, args)
     test_truth = action_data(test_rows, PROMPTS, MODELS, lo, hi - lo)
 
     regimes = {}
@@ -163,6 +240,22 @@ def run(args):
         saved = lite["regimes"][str(lam)]["methods"]
         lite_metrics = {key: saved["flat_mlp"][key] for key in ("P", "C", "R")}
         joint_metrics = {key: saved["joint_gnn"][key] for key in ("P", "C", "R")}
+        if factorial_mode:
+            evaluated = {name: summarize(test_rows, scores, test_truth, MODELS, lam)
+                         for name, (scores, _) in predictions[lam].items()}
+            regimes[str(lam)] = {
+                "methods": {"lite": lite_metrics, **{
+                    name: {key: result[key] for key in ("P", "C", "R")}
+                    for name, result in evaluated.items()
+                }},
+                "candidates": {
+                    name: {**predictions[lam][name][1], "selections": result["selections"],
+                           "candidate_vs_lite": paired(result, saved["flat_mlp"], args.seed)}
+                    for name, result in evaluated.items()
+                },
+                "factorial_vs_additive": paired(evaluated["factorial"], evaluated["additive"], args.seed),
+            }
+            continue
         rtr_scores, rtr_checkpoint = predictions[lam]
         rtr = summarize(test_rows, rtr_scores, test_truth, MODELS, lam)
         methods = {
@@ -177,6 +270,9 @@ def run(args):
             "lite_minus_baseline": {name: lite_metrics["R"] - result["R"]
                                     for name, result in methods.items() if name != "lite"},
         }
+    if factorial_mode:
+        return {**provenance, "protocol": "rq1_factorial_v1",
+                "lite_result_sha256": digest(args.lite_result), "regimes": regimes}
     return {**provenance, "protocol": "rq1_joint_baselines_v3",
             "external_baselines": {
                 "rtr_adapted": "https://arxiv.org/abs/2505.19435",
@@ -195,6 +291,7 @@ def main():
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--experiment", choices=("rtr", "factorial"), default="rtr")
     parser.set_defaults(patience=18)
     args = parser.parse_args()
     if args.output_dir.exists() or not args.split_manifest.is_file():
