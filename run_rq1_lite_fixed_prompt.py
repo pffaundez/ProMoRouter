@@ -1,4 +1,4 @@
-"""Matched model-only control for RQ1: select Lite's fixed prompt on validation."""
+"""Matched model-only Lite control with a preset or validation-selected prompt."""
 import argparse
 import hashlib
 import json
@@ -23,7 +23,9 @@ from train_router_support_graph import MODELS, PROMPTS, load_table
 def fit_best_prompt(fit_x, val_x, fit_values, val_values, lam, args, device):
     evidence = {}
     best_reward = -math.inf
-    for i, prompt in enumerate(PROMPTS):
+    candidates = PROMPTS if args.prompt == "best" else (args.prompt,)
+    for prompt in candidates:
+        i = PROMPTS.index(prompt)
         val_truth = val_values[:, i]
         val_features = val_x[:, i]
 
@@ -84,7 +86,7 @@ def run(args):
         if not torch.isfinite(scores).all():
             raise ValueError("Nonfinite test scores")
         predictions[str(lam)] = i, scores, evidence
-        print(f"lambda={lam}: selected {PROMPTS[i]} on validation", flush=True)
+        print(f"lambda={lam}: fixed prompt {PROMPTS[i]} (mode={args.prompt})", flush=True)
 
     truth = joint.action_data(test, PROMPTS, MODELS, lo, span)
     regimes = {}
@@ -103,7 +105,7 @@ def run(args):
             result["joint_minus_fixed"] = paired(baseline, metrics, args.seed)
         regimes[key] = result
     return dict(protocol="rq1_lite_fixed_prompt_v1", smoke=args.smoke,
-                device=str(device), torch_version=torch.__version__,
+                device=str(device), torch_version=torch.__version__, prompt_mode=args.prompt,
                 **provenance, regimes=regimes)
 
 
@@ -112,6 +114,8 @@ def main():
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--split-manifest", type=Path, required=True)
     parser.add_argument("--reference", type=Path, help="Existing joint RQ1 JSON for this seed")
+    parser.add_argument("--prompt", choices=("best", *PROMPTS), default="best",
+                        help="Fix a specific prompt or select one using validation reward")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
@@ -120,10 +124,9 @@ def main():
     if args.output.exists() or not args.split_manifest.is_file():
         parser.error("An existing split manifest and a new output path are required")
     if not args.smoke and (args.device != "cuda:0" or args.reference is None):
-        parser.error("The benchmark requires GPU 0 and the matching --reference")
-    if args.device == "cuda:0" and (os.environ.get("CUDA_VISIBLE_DEVICES") != "0"
-                                    or not torch.cuda.is_available()):
-        parser.error("CUDA_VISIBLE_DEVICES=0 and a working GPU are required")
+        parser.error("The benchmark requires a CUDA device and the matching --reference")
+    if args.device == "cuda:0" and not torch.cuda.is_available():
+        parser.error("A working CUDA device is required")
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.benchmark = False
