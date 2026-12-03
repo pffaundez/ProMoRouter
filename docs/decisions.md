@@ -1511,3 +1511,26 @@ These are unresolved choices, not adopted decisions:
   de prompt fijo como prueba separada del aporte de elegir prompt por consulta.
   Con la evaluación de KRR completa, hago una pausa en la búsqueda de un
   reemplazante para ordenar el repositorio y los resultados.
+
+
+### D-060 — Preparar KRR y kNN para la comparación 6→9 de RQ2
+
+- **Protocolo:** Reutilizo los folds A, B y C, seed 1, splits, soporte y
+  normalización de RQ2. Ajusto la base solo con los seis modelos conocidos.
+  Selecciono los hiperparámetros de la base por recompensa de validación con
+  esos seis candidatos. A k=0, transfiero scores a las parejas nuevas desde
+  las conocidas con el mismo prompt, ponderando por similitud coseno de
+  descripciones con softmax y temperatura 0.2.
+- **Incorporación:** Mantengo fijos los scores de los modelos conocidos.
+  Corrijo los scores nuevos con residuos observados en el soporte. Para KRR
+  uso el ancho seleccionado para la base y regularización residual de 0.1.
+  Incluyo KRR con residual constante medio y kNN con promedio residual
+  de hasta tres vecinos. Fijo esos parámetros antes de evaluar los modelos
+  no vistos. Los tres métodos reciben las mismas 96 observaciones a k=8.
+- **Lectura:** Comparo recompensa final y uso de modelos nuevos a k=8.
+  Registro también el contraste 0→8 y el contraste de disponibilidad de
+  seis frente a nueve candidatos con el mismo scorer. El
+  [runner](../run_rq2_kernel_neighbors.py) admite las curvas de soporte
+  de RQ3. Verifiqué en un smoke test la coincidencia del protocolo con
+  Lite calibrado, los subconjuntos y los extremos de las curvas.
+  La evaluación real queda pendiente.
