@@ -21,7 +21,7 @@ El intervalo por consulta es condicional al split.
 
 Para cada seed, paso el manifiesto y el JSON original de Lite al
 [`run_rq1_joint_baselines.py`](../run_rq1_joint_baselines.py).
-El runner conserva Edge-GNN y RandomJoint como referencias internas.
+El runner entrena únicamente RTR y lee las métricas congeladas de Lite y Joint GNN.
 El modo `--smoke --device cpu` requiere un JSON de Lite generado en modo
 smoke para el mismo conjunto de datos y el mismo manifiesto.
 
