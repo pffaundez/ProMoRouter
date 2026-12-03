@@ -1491,3 +1491,23 @@ These are unresolved choices, not adopted decisions:
   El [runner](../run_rq1_joint_baselines.py) implementa `--experiment krr`.
   La prueba de extremo a extremo en CPU pasó para los tres λ. Queda
   pendiente la corrida con el dataset de Morel.
+
+
+### D-059 — Consolidar KRR y mantener Lite como método principal
+
+- **Verificación:** Consolidé los cinco seeds de `rq1_krr.zip`. Cada seed
+  comparte dataset, manifiesto, particiones, 121 consultas de test, candidatos
+  y referencia de coste con Lite, kNN y RTR. Verifiqué la selección de
+  hiperparámetros en validación y la identidad `R = P - λC`.
+- **Resultado:** Para λ=0.1/0.5/0.9, KRR obtiene 0.5337/0.4444/0.4003.
+  La diferencia pareada KRR − Lite es −0.0041/+0.0032/+0.0064, con
+  desviación estándar muestral de 0.0255/0.0393/0.0257. KRR gana frente a Lite
+  en 3/5, 2/5 y 3/5 seeds. Supera a RTR en recompensa media en los tres λ
+  y a kNN en 0.1 y 0.9.
+- **Decisión:** Mantengo Lite como método principal. Dejo KRR como comparador
+  competitivo ajustado en CPU, incluido su primer puesto en recompensa media
+  a λ=0.9. La diferencia frente a Lite es pequeña entre estos splits. En
+  λ=0.9, KRR consigue mayor rendimiento a mayor coste. Conservo el contraste
+  de prompt fijo como prueba separada del aporte de elegir prompt por consulta.
+  Con la evaluación de KRR completa, hago una pausa en la búsqueda de un
+  reemplazante para ordenar el repositorio y los resultados.
