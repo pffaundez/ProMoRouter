@@ -1534,3 +1534,10 @@ These are unresolved choices, not adopted decisions:
   de RQ3. Verifiqué en un smoke test la coincidencia del protocolo con
   Lite calibrado, los subconjuntos y los extremos de las curvas.
   La evaluación real queda pendiente.
+
+### D-061 — Consolidar KRR y kNN en RQ2
+
+- Verifiqué los nueve JSON de RQ2 contra los splits, costes y órdenes de soporte de Lite calibrado.
+- Para λ=0.1/0.5/0.9, la recompensa a k=8 es 0.4921/0.3176/0.3071 para KRR residual, 0.4301/0.3225/0.2840 para KRR constante y 0.4379/0.3706/0.3107 para kNN residual.
+- El soporte reduce la recompensa media en todas las variantes y regímenes. Solo KRR residual en fold B a λ=0.1 gana frente al pool conocido (+0.0087). A k=0, la transferencia convexa impide superar el score máximo conocido del mismo prompt y no se seleccionan candidatos nuevos.
+- Mantengo Lite como método principal y pauso nuevas variantes para organizar el repositorio.
