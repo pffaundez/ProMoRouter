@@ -1473,3 +1473,21 @@ These are unresolved choices, not adopted decisions:
   régimen balanceado, su mayor rendimiento compensa el mayor coste.
   En el régimen sensible al coste, el coste adicional supera su ventaja
   de rendimiento. La evaluación de kNN en RQ1 queda completa.
+
+
+### D-058 — Evaluar kernel ridge como candidato en RQ1
+
+- **Método:** Ajusto KRR con kernel RBF sobre embeddings normalizados de
+  consulta. Predigo rendimiento y coste normalizado por separado para cada
+  una de las 36 acciones, con un único sistema lineal por configuración
+  y 72 objetivos. Selecciono la acción por recompensa predicha.
+- **Selección:** Comparo anchos de 0.25, 0.5, 1 y 2 veces la mediana de las
+  distancias positivas de entrenamiento y penalizaciones de 0.001, 0.01,
+  0.1 y 1. Selecciono por recompensa en validación para cada λ y uso la
+  configuración ganadora en test. Mantengo los cinco splits, la referencia
+  de coste y los resultados congelados de Lite.
+- **Comparación:** Uso kNN para medir el valor del ajuste global, RTR como
+  comparador con predictores separados y Lite como referencia principal.
+  El [runner](../run_rq1_joint_baselines.py) implementa `--experiment krr`.
+  La prueba de extremo a extremo en CPU pasó para los tres λ. Queda
+  pendiente la corrida con el dataset de Morel.
