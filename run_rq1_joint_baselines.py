@@ -284,6 +284,69 @@ def kernel_predictions(fit, validation, test, tables, lo, hi, args):
     return predictions
 
 
+def tree_predictions(fit, validation, test, tables, lo, hi, args):
+    """Fit one shared query-action reward regressor per cost regime."""
+    try:
+        import xgboost as xgb
+    except ImportError as error:
+        raise RuntimeError("The trees experiment requires xgboost >= 2.1, < 4") from error
+
+    if args.device.startswith("cuda") and (not torch.cuda.is_available()
+                                          or not xgb.build_info().get("USE_CUDA")):
+        raise RuntimeError("The trees experiment requires a visible GPU and a CUDA XGBoost build")
+
+    prompt_ids = torch.eye(len(PROMPTS))[:, None, :].expand(-1, len(MODELS), -1)
+    model_ids = torch.eye(len(MODELS))[None, :, :].expand(len(PROMPTS), -1, -1)
+    action_features = torch.cat((prompt_ids, model_ids), dim=-1).flatten(0, 1)
+    action_count = len(action_features)
+
+    def matrix(rows):
+        queries = torch.stack([vector(tables[0], row["qid"], ()) for row in rows])
+        if not torch.isfinite(queries).all():
+            raise ValueError("Nonfinite query embeddings for trees")
+        features = torch.cat((
+            queries.repeat_interleave(action_count, dim=0),
+            action_features.repeat(len(rows), 1),
+        ), dim=1)
+        return xgb.DMatrix(features.numpy(), nthread=4)
+
+    fit_matrix, val_matrix, test_matrix = map(matrix, (fit, validation, test))
+    fit_y, val_y = [action_data(rows, PROMPTS, MODELS, lo, hi - lo)
+                    for rows in (fit, validation)]
+    rounds = (1, 2) if args.smoke else (10, 20, 40, 80, 120, 160, 200)
+    params = dict(objective="reg:squarederror", tree_method="hist", device=args.device,
+                  max_depth=4, eta=0.05, max_bin=128, reg_lambda=1,
+                  seed=args.seed, nthread=4)
+    predictions = {}
+    for lam in LAMBDAS:
+        fit_matrix.set_label(rewards(fit_y, lam).flatten().numpy())
+        booster = xgb.train(params, fit_matrix, num_boost_round=rounds[-1])
+        actual_device = json.loads(booster.save_config())["learner"]["generic_param"]["device"]
+        if args.device.startswith("cuda") and not actual_device.startswith("cuda"):
+            raise RuntimeError(f"XGBoost used {actual_device} instead of CUDA")
+
+        def predict(data, size, trees):
+            estimates = booster.predict(data, iteration_range=(0, trees))
+            return torch.from_numpy(estimates).reshape(size, len(PROMPTS), len(MODELS))
+
+        validation_by_round = {
+            trees: validation_reward(predict(val_matrix, len(validation), trees), val_y, lam)
+            for trees in rounds
+        }
+        best_round = max(rounds, key=validation_by_round.__getitem__)
+        scores = predict(test_matrix, len(test), best_round)
+        if not torch.isfinite(scores).all():
+            raise ValueError(f"Nonfinite tree scores for lambda {lam}")
+        predictions[lam] = {
+            "trees": (scores, dict(boosting_rounds=best_round,
+                                  validation_R=validation_by_round[best_round],
+                                  validation_by_round=validation_by_round,
+                                  xgboost_version=xgb.__version__, device=actual_device)),
+        }
+        print(f"Trees lambda={lam:g}: {best_round} rounds selected on {actual_device}", flush=True)
+    return predictions
+
+
 def run(args):
     lite = json.loads(args.lite_result.read_text())
     path = args.data_root / LOG_DIR / "router_bipartite_qnorm_complete.jsonl"
@@ -324,7 +387,8 @@ def run(args):
     fit_rows, val_rows = ([row for row in rows if row["qid"] in qids]
                           for qids in (train, val))
     fit_predict = {"rtr": rtr_predictions, "factorial": factorial_predictions,
-                   "knn": neighbor_predictions, "krr": kernel_predictions}[args.experiment]
+                   "knn": neighbor_predictions, "krr": kernel_predictions,
+                   "trees": tree_predictions}[args.experiment]
     predictions = fit_predict(fit_rows, val_rows, test_rows, tables, lo, hi, args)
     test_truth = action_data(test_rows, PROMPTS, MODELS, lo, hi - lo)
 
@@ -387,7 +451,7 @@ def main():
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
-    parser.add_argument("--experiment", choices=("rtr", "factorial", "knn", "krr"), default="rtr")
+    parser.add_argument("--experiment", choices=("rtr", "factorial", "knn", "krr", "trees"), default="rtr")
     parser.set_defaults(patience=18)
     args = parser.parse_args()
     if args.output_dir.exists() or not args.split_manifest.is_file():
