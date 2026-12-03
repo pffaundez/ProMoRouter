@@ -1456,3 +1456,20 @@ These are unresolved choices, not adopted decisions:
 - **Ejecución:** `--experiment knn` en el
   [runner](../run_rq1_joint_baselines.py). Pasó la prueba de extremo a
   extremo en CPU para los tres λ. Queda pendiente la corrida real.
+
+
+### D-057 — Cerrar la evaluación de kNN en RQ1
+
+- **Verificación:** Consolidé los cinco seeds de `rq1_knn.zip`, con 121
+  consultas de test por seed. Cotejé los hashes, las particiones, los
+  candidatos y la referencia de coste con Lite y RTR. Verifiqué la
+  selección de k en validación y la identidad `R = P - λC`.
+- **Resultado:** Para λ=0.1/0.5/0.9, kNN obtiene 0.5138/0.4503/0.3830
+  de recompensa media, frente a 0.5378/0.4413/0.3939 de Lite y
+  0.5253/0.4359/0.3881 de RTR. La diferencia pareada kNN − Lite es
+  −0.0240/+0.0090/−0.0110 y kNN gana en 1/5, 3/5 y 2/5 seeds.
+- **Decisión:** Mantengo Lite como método principal con la evidencia actual.
+  Conservo kNN como comparación exploratoria sin ajuste de pesos. En el
+  régimen balanceado, su mayor rendimiento compensa el mayor coste.
+  En el régimen sensible al coste, el coste adicional supera su ventaja
+  de rendimiento. La evaluación de kNN en RQ1 queda completa.
