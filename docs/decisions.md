@@ -1339,3 +1339,101 @@ These are unresolved choices, not adopted decisions:
   metodológica y de la respuesta a ARR. El [checklist](promorouter-v2-checklist.md)
   distingue esas tareas de los experimentos adicionales condicionados a
   ampliar las afirmaciones del paper.
+
+### D-050 — Cerrar el protocolo de coste y checkpoint de RQ1
+
+- **Coste:** Uso el proxy monetario ponderado por los tokens de entrada y
+  salida y las tarifas históricas por modelo. Normalizo con el mínimo y
+  máximo observados en entrenamiento sobre las 36 acciones, sin recortar los
+  valores de validación o test. La recompensa es `R = P - λC`, con
+  `λ ∈ {0.1, 0.5, 0.9}`. Conservo los componentes de coste para poder
+  analizar después los perfiles por prompt y modelo.
+- **Checkpoint:** Selecciono por recompensa en validación. Reporto rendimiento,
+  coste y recompensa observados en test. Mantengo el procedimiento documentado
+  de las corridas 6→9, con referencia de coste de las acciones Direct conocidas
+  en entrenamiento y selección de checkpoint de los GNN por macro-F1 en
+  validación conocida.
+- **Auditoría:** Verifiqué el cálculo a partir de los totales de tokens
+  registrados en las 28 692 acciones. Queda por cotejar en los logs de Morel si
+  los métodos con varias generaciones acumulan todos los tokens de cada paso.
+- **Tabla:** Reporto las medias de cinco semillas en la tabla principal de
+  RQ1 y la desviación estándar muestral en tres tablas de apéndice, una por λ.
+
+### D-051 — Consolidar RQ2 y RQ3 en los tres regímenes de coste
+
+- **RQ2:** Comparo recompensa final con nueve candidatos y ocho consultas
+  de soporte en los folds A, B y C. La comparación principal de routers
+  usa pesos congelados. Dejo Lite actualizado como referencia complementaria
+  porque su coste de actualización por sí solo no mide el coste de producir
+  los datos que requiere la incorporación.
+- **RQ3:** Evalúo `k ∈ {0, 2, 4, 6, 8}` con el pool de nueve modelos fijo,
+  los mismos subconjuntos de soporte por fold y λ, y el checkpoint congelado
+  de cada método. Extiendo RQ2 y RQ3 a λ = 0.1, 0.5 y 0.9.
+- **Resultados:** Para λ = 0.1/0.5/0.9, Lite calibrado obtiene una recompensa
+  media a k=8 de 0.4824/0.3902/0.3332. Joint GNN obtiene
+  0.3562/0.3171/0.2776 y GraphRouter Direct 0.2677/0.1994/0.1185.
+  El cambio medio de k=0 a k=8 es +0.0635/+0.0951/+0.1299 para
+  Joint GNN y −0.0063/0.0000/−0.0056 para Lite. El contraste de
+  GraphRouter Direct a λ=0.1 queda por verificar en el consolidado.
+- **Interpretación:** Distingo la recompensa final, la respuesta al soporte
+  y el valor de tener disponibles los modelos nuevos. Para estimar este
+  último queda pendiente el contraste de seis frente a nueve candidatos con
+  el mismo scorer congelado. En λ=0.5, Lite selecciona modelos nuevos en
+  0/0/31 consultas de A/B/C tanto a k=0 como a k=8.
+- **Trazabilidad:** Registro los textos y el papel de cada fold en
+  [prompts y descripciones](rq2-prompts-and-descriptions.md). El cotejo
+  de los embeddings y logs de generación de Morel sigue pendiente.
+
+### D-052 — Mantener un control de prompt fijo y acotar el híbrido
+
+- **Control de RQ1:** Entreno un Lite por cada prompt fijo y elijo el prompt
+  por recompensa de validación. En test varía el modelo por consulta. Este
+  control mantiene la familia del scorer y permite estimar el efecto de elegir
+  el prompt dinámicamente. El runner está preparado y probado con datos de
+  prueba. Queda pendiente la corrida de referencia en los cinco seeds.
+- **Híbrido:** El piloto cerrado del seed 1 conservó las 121 decisiones de
+  Lite en los tres λ. Lo dejo como resultado auxiliar. Pospondré las variantes
+  que usan la GNN para corregir scores de LLM nuevos y las extensiones a
+  otros tipos de candidatos.
+
+### D-053 — Documentar las extensiones de adaptación como fase 2
+
+- **Decisión:** Conservo el protocolo y los resultados de v2 como referencia.
+  Para un siguiente paper dejo la corrección local de Lite con incertidumbre,
+  la incorporación con un scorer factorial y un bosque de ranking.
+- **Alcance:** El piloto factorial de D-055 evalúa solo el pool conocido de
+  RQ1. La extensión factorial a modelos no vistos queda en la
+  [fase 2](phase-2-joint-routing.md).
+
+### D-054 — Incorporar y cerrar el comparador externo de RQ1
+
+- **Selección:** Añado **Route to Reason (RTR, adaptado)** como comparador
+  externo conjunto. Mantengo sus predictores separados de rendimiento y
+  coste y los evalúo sobre las mismas 36 parejas y la misma recompensa de
+  RQ1. Incluyo CORAL como trabajo relacionado. Evaluarlo requeriría registrar
+  resultados y latencias de plantillas que genera durante la coevolución.
+- **Ejecución:** Entreno solo RTR, una vez por seed, y selecciono un
+  checkpoint por λ. Reutilizo los JSON congelados de Lite y Joint GNN.
+  Verifiqué cinco semillas, 121 consultas de test por semilla y coincidencia
+  de dataset, manifiesto, particiones, candidatos y referencia de coste.
+- **Resultados:** Para λ = 0.1/0.5/0.9, RTR obtiene 0.5253/0.4359/0.3881
+  de recompensa media y Lite obtiene 0.5378/0.4413/0.3939. La diferencia
+  pareada Lite − RTR es +0.0125/+0.0053/+0.0059. Lite gana en 3/5, 3/5 y
+  4/5 semillas. Presentaré Lite como competitivo frente a un método
+  conjunto externo, con una ventaja media pequeña en estos splits.
+- **Referencia:** [Protocolo del comparador externo](rq1-external-baselines.md).
+
+### D-055 — Evaluar un scorer factorial como candidato para RQ1
+
+- **Decisión:** Pruebo un scorer con preferencias consulta–prompt y
+  consulta–modelo y una interacción de rango 8 condicionada por la consulta.
+  Incluyo un brazo aditivo de rango 0 para medir el aporte de la interacción.
+- **Protocolo:** Mantengo las 36 acciones, los cinco splits, los tres λ,
+  el coste, la pérdida de Lite y la selección por recompensa de validación.
+  Con `--experiment factorial` entreno solo los dos brazos nuevos. Reutilizo
+  Lite y los resultados ya disponibles de RTR para la comparación.
+- **Criterio y estado:** Reportaré P, C, R y diferencias pareadas entre
+  factorial, aditivo y Lite. Consideraré sustituir a Lite si la mejora es
+  consistente y la ablación muestra un aporte de la interacción. El
+  [runner](../run_rq1_joint_baselines.py) pasó la prueba en CPU. La
+  evaluación de los cinco seeds en Morel está en curso.
