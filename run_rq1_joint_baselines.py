@@ -1,4 +1,4 @@
-"""Evaluate RTR or factorial routing against frozen RQ1 results."""
+"""Evaluate new RQ1 routers against frozen Lite results."""
 
 import argparse
 import hashlib
@@ -192,6 +192,43 @@ def factorial_predictions(fit, validation, test, tables, lo, hi, args):
     return predictions
 
 
+@torch.inference_mode()
+def neighbor_predictions(fit, validation, test, tables, lo, hi, args):
+    """Estimate each action's reward from cosine-nearest training queries."""
+    device = torch.device(args.device)
+    query_table = tables[0]
+
+    def embeddings(rows):
+        vectors = torch.stack([vector(query_table, row["qid"], ()) for row in rows]).to(device)
+        if not torch.isfinite(vectors).all() or (vectors.norm(dim=-1) == 0).any():
+            raise ValueError("Nearest-neighbor routing requires finite nonzero query embeddings")
+        return F.normalize(vectors, dim=-1)
+
+    fit_x = embeddings(fit)
+    candidates = sorted({min(k, len(fit)) for k in (1, 4, 8, 16, 32, 64)})
+    val_neighbors, test_neighbors = [
+        (embeddings(rows) @ fit_x.T).argsort(dim=1, descending=True, stable=True)[:, :candidates[-1]]
+        for rows in (validation, test)
+    ]
+    fit_y, val_y = [action_data(rows, PROMPTS, MODELS, lo, hi - lo).to(device)
+                    for rows in (fit, validation)]
+    predictions = {}
+    for lam in LAMBDAS:
+        train_reward = rewards(fit_y, lam)
+        validation_scores = train_reward[val_neighbors].cumsum(dim=1)
+        validation_by_k = {
+            k: validation_reward(validation_scores[:, k - 1] / k, val_y, lam)
+            for k in candidates
+        }
+        best_k = max(candidates, key=validation_by_k.__getitem__)
+        scores = train_reward[test_neighbors[:, :best_k]].mean(dim=1).cpu()
+        predictions[lam] = {
+            "knn": (scores, dict(neighbors=best_k, validation_R=validation_by_k[best_k],
+                                 validation_by_k=validation_by_k))
+        }
+    return predictions
+
+
 def run(args):
     lite = json.loads(args.lite_result.read_text())
     path = args.data_root / LOG_DIR / "router_bipartite_qnorm_complete.jsonl"
@@ -221,17 +258,18 @@ def run(args):
             raise ValueError(f"Lite result differs on {key}")
 
     embedding_dir = args.data_root / "router"
-    tables = (load_table(embedding_dir / "query_embeddings.pt"), None,
-              load_table(embedding_dir / "prompt_embeddings.pt"),
-              load_table(embedding_dir / "model_embeddings.pt"))
-    queries = tables[0]
+    queries = load_table(embedding_dir / "query_embeddings.pt")
+    tables = (queries, None, None, None)
+    if args.experiment != "knn":
+        tables = (queries, None, load_table(embedding_dir / "prompt_embeddings.pt"),
+                  load_table(embedding_dir / "model_embeddings.pt"))
     if not isinstance(queries, dict) or set(qids) - queries.keys():
         raise ValueError("Missing query embeddings")
 
     fit_rows, val_rows = ([row for row in rows if row["qid"] in qids]
                           for qids in (train, val))
-    factorial_mode = args.experiment == "factorial"
-    fit_predict = factorial_predictions if factorial_mode else rtr_predictions
+    fit_predict = {"rtr": rtr_predictions, "factorial": factorial_predictions,
+                   "knn": neighbor_predictions}[args.experiment]
     predictions = fit_predict(fit_rows, val_rows, test_rows, tables, lo, hi, args)
     test_truth = action_data(test_rows, PROMPTS, MODELS, lo, hi - lo)
 
@@ -240,7 +278,7 @@ def run(args):
         saved = lite["regimes"][str(lam)]["methods"]
         lite_metrics = {key: saved["flat_mlp"][key] for key in ("P", "C", "R")}
         joint_metrics = {key: saved["joint_gnn"][key] for key in ("P", "C", "R")}
-        if factorial_mode:
+        if args.experiment != "rtr":
             evaluated = {name: summarize(test_rows, scores, test_truth, MODELS, lam)
                          for name, (scores, _) in predictions[lam].items()}
             regimes[str(lam)] = {
@@ -253,8 +291,11 @@ def run(args):
                            "candidate_vs_lite": paired(result, saved["flat_mlp"], args.seed)}
                     for name, result in evaluated.items()
                 },
-                "factorial_vs_additive": paired(evaluated["factorial"], evaluated["additive"], args.seed),
             }
+            if args.experiment == "factorial":
+                regimes[str(lam)]["factorial_vs_additive"] = paired(
+                    evaluated["factorial"], evaluated["additive"], args.seed,
+                )
             continue
         rtr_scores, rtr_checkpoint = predictions[lam]
         rtr = summarize(test_rows, rtr_scores, test_truth, MODELS, lam)
@@ -270,8 +311,8 @@ def run(args):
             "lite_minus_baseline": {name: lite_metrics["R"] - result["R"]
                                     for name, result in methods.items() if name != "lite"},
         }
-    if factorial_mode:
-        return {**provenance, "protocol": "rq1_factorial_v1",
+    if args.experiment != "rtr":
+        return {**provenance, "protocol": f"rq1_{args.experiment}_v1",
                 "lite_result_sha256": digest(args.lite_result), "regimes": regimes}
     return {**provenance, "protocol": "rq1_joint_baselines_v3",
             "external_baselines": {
@@ -291,7 +332,7 @@ def main():
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
-    parser.add_argument("--experiment", choices=("rtr", "factorial"), default="rtr")
+    parser.add_argument("--experiment", choices=("rtr", "factorial", "knn"), default="rtr")
     parser.set_defaults(patience=18)
     args = parser.parse_args()
     if args.output_dir.exists() or not args.split_manifest.is_file():
