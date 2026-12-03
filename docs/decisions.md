@@ -1541,3 +1541,17 @@ These are unresolved choices, not adopted decisions:
 - Para λ=0.1/0.5/0.9, la recompensa a k=8 es 0.4921/0.3176/0.3071 para KRR residual, 0.4301/0.3225/0.2840 para KRR constante y 0.4379/0.3706/0.3107 para kNN residual.
 - El soporte reduce la recompensa media en todas las variantes y regímenes. Solo KRR residual en fold B a λ=0.1 gana frente al pool conocido (+0.0087). A k=0, la transferencia convexa impide superar el score máximo conocido del mismo prompt y no se seleccionan candidatos nuevos.
 - Mantengo Lite como método principal y pauso nuevas variantes para organizar el repositorio.
+
+
+### D-062 — Probar gradient boosting como candidato en RQ1
+
+- Ajusto un XGBoost por λ sobre las 36 acciones por consulta. Uso el
+  embedding de consulta y los indicadores de prompt y modelo. Predigo
+  directamente `R = P - λC` y elijo la pareja con mayor score.
+- Fijo profundidad 4, tasa 0.05, 128 bins y penalización L2 de 1. Selecciono
+  10, 20, 40, 80, 120, 160 o 200 rondas por recompensa en validación.
+  Mantengo los cinco splits, la escala de coste y los resultados de Lite.
+- El [runner](../run_rq1_joint_baselines.py) implementa `--experiment trees`.
+  La prueba de extremo a extremo en CPU pasó para los tres λ. Queda
+  pendiente la corrida real en la GPU física 3 y la comparación con Lite,
+  RTR, kNN y KRR.
