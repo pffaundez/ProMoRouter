@@ -23,17 +23,6 @@ perdida en las consultas donde cambia la decisión. Compararía también con los
 candidatos nuevos enmascarados para estimar el valor de tenerlos disponibles.
 Esta fase queda pendiente para el próximo paper.
 
-## Comparación adicional para RQ1 de v2
-
-Reutilizo baselines conjuntos existentes en el repositorio. Joint GNN ya está
-en los resultados congelados. Agrego Edge-GNN histórico, entrenado con el
-objetivo y la referencia de coste de RQ1, y RandomJoint como referencia
-uniforme sobre las 36 acciones. RandomJoint se evalúa con el log completo de
-acciones observadas. Conservo el Lite original y verifico dataset, manifiesto,
-particiones, orden de candidatos y referencia de coste antes de comparar.
-
-Ejecuto un resultado por seed con `run_rq1_joint_baselines.py`. Por cada
-`lambda` guardo rendimiento, coste, recompensa y diferencia de recompensa
-frente a Lite. La comparación principal es con los routers aprendidos y se
-reporta sobre los mismos cinco seeds. La conclusión sobre el rendimiento
-frente a Edge-GNN queda pendiente de esas ejecuciones.
+El [piloto factorial en RQ1](decisions.md#d-055--evaluar-un-scorer-factorial-como-candidato-para-rq1)
+prueba esta arquitectura con modelos conocidos. La evaluación con modelos
+no vistos y soporte pertenece a la fase 2.
