@@ -192,22 +192,23 @@ def factorial_predictions(fit, validation, test, tables, lo, hi, args):
     return predictions
 
 
+def normalized_queries(rows, query_table, device):
+    vectors = torch.stack([vector(query_table, row["qid"], ()) for row in rows]).to(device)
+    if not torch.isfinite(vectors).all() or (vectors.norm(dim=-1) == 0).any():
+        raise ValueError("Routing requires finite nonzero query embeddings")
+    return F.normalize(vectors, dim=-1)
+
+
 @torch.inference_mode()
 def neighbor_predictions(fit, validation, test, tables, lo, hi, args):
     """Estimate each action's reward from cosine-nearest training queries."""
     device = torch.device(args.device)
     query_table = tables[0]
 
-    def embeddings(rows):
-        vectors = torch.stack([vector(query_table, row["qid"], ()) for row in rows]).to(device)
-        if not torch.isfinite(vectors).all() or (vectors.norm(dim=-1) == 0).any():
-            raise ValueError("Nearest-neighbor routing requires finite nonzero query embeddings")
-        return F.normalize(vectors, dim=-1)
-
-    fit_x = embeddings(fit)
+    fit_x = normalized_queries(fit, query_table, device)
     candidates = sorted({min(k, len(fit)) for k in (1, 4, 8, 16, 32, 64)})
     val_neighbors, test_neighbors = [
-        (embeddings(rows) @ fit_x.T).argsort(dim=1, descending=True, stable=True)[:, :candidates[-1]]
+        (normalized_queries(rows, query_table, device) @ fit_x.T).argsort(dim=1, descending=True, stable=True)[:, :candidates[-1]]
         for rows in (validation, test)
     ]
     fit_y, val_y = [action_data(rows, PROMPTS, MODELS, lo, hi - lo).to(device)
@@ -225,6 +226,60 @@ def neighbor_predictions(fit, validation, test, tables, lo, hi, args):
         predictions[lam] = {
             "knn": (scores, dict(neighbors=best_k, validation_R=validation_by_k[best_k],
                                  validation_by_k=validation_by_k))
+        }
+    return predictions
+
+
+@torch.inference_mode()
+def kernel_predictions(fit, validation, test, tables, lo, hi, args):
+    """Fit RBF kernel ridge predictors of performance and cost for each action."""
+    device = torch.device(args.device)
+    fit_x, val_x, test_x = [
+        normalized_queries(rows, tables[0], device).double()
+        for rows in (fit, validation, test)
+    ]
+    fit_y, val_y = [action_data(rows, PROMPTS, MODELS, lo, hi - lo).to(device)
+                    for rows in (fit, validation)]
+    # One solve per setting covers both targets for all 36 actions.
+    targets = fit_y[..., :2].double().flatten(1)
+    target_mean = targets.mean(0)
+    centered = targets - target_mean
+    pair_distances = torch.pdist(fit_x)
+    nonzero = pair_distances[pair_distances > 0]
+    scale = float(nonzero.median()) if nonzero.numel() else 1.0
+    train_d2 = torch.cdist(fit_x, fit_x).square()
+    train_d2.fill_diagonal_(0)
+    val_d2 = torch.cdist(val_x, fit_x).square()
+    best = {}
+    validation_grid = []
+    for multiplier in (0.25, 0.5, 1.0, 2.0):
+        bandwidth = scale * multiplier
+        gamma = 0.5 / bandwidth ** 2
+        train_kernel = (-gamma * train_d2).exp()
+        val_kernel = (-gamma * val_d2).exp()
+        for ridge in (0.001, 0.01, 0.1, 1.0):
+            system = train_kernel.clone()
+            system.diagonal().add_(ridge)
+            weights = torch.cholesky_solve(centered, torch.linalg.cholesky(system))
+            val_outcomes = (val_kernel @ weights + target_mean).reshape(*val_y.shape[:-1], 2)
+            metrics = {lam: validation_reward(rewards(val_outcomes, lam), val_y, lam)
+                       for lam in LAMBDAS}
+            validation_grid.append(dict(bandwidth=bandwidth, ridge=ridge, rewards=metrics))
+            for lam, metric in metrics.items():
+                if lam not in best or metric > best[lam][0]:
+                    best[lam] = (metric, bandwidth, ridge, weights)
+
+    test_d2 = torch.cdist(test_x, fit_x).square()
+    predictions = {}
+    for lam, (metric, bandwidth, ridge, weights) in best.items():
+        kernel = (-test_d2 / (2 * bandwidth ** 2)).exp()
+        outcomes = (kernel @ weights + target_mean).reshape(len(test), len(PROMPTS), len(MODELS), 2)
+        scores = rewards(outcomes, lam).cpu()
+        if not torch.isfinite(scores).all():
+            raise ValueError(f"Nonfinite KRR scores for lambda {lam}")
+        predictions[lam] = {
+            "krr": (scores, dict(bandwidth=bandwidth, ridge=ridge, validation_R=metric,
+                                 validation_grid=validation_grid))
         }
     return predictions
 
@@ -260,7 +315,7 @@ def run(args):
     embedding_dir = args.data_root / "router"
     queries = load_table(embedding_dir / "query_embeddings.pt")
     tables = (queries, None, None, None)
-    if args.experiment != "knn":
+    if args.experiment in ("rtr", "factorial"):
         tables = (queries, None, load_table(embedding_dir / "prompt_embeddings.pt"),
                   load_table(embedding_dir / "model_embeddings.pt"))
     if not isinstance(queries, dict) or set(qids) - queries.keys():
@@ -269,7 +324,7 @@ def run(args):
     fit_rows, val_rows = ([row for row in rows if row["qid"] in qids]
                           for qids in (train, val))
     fit_predict = {"rtr": rtr_predictions, "factorial": factorial_predictions,
-                   "knn": neighbor_predictions}[args.experiment]
+                   "knn": neighbor_predictions, "krr": kernel_predictions}[args.experiment]
     predictions = fit_predict(fit_rows, val_rows, test_rows, tables, lo, hi, args)
     test_truth = action_data(test_rows, PROMPTS, MODELS, lo, hi - lo)
 
@@ -332,7 +387,7 @@ def main():
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
-    parser.add_argument("--experiment", choices=("rtr", "factorial", "knn"), default="rtr")
+    parser.add_argument("--experiment", choices=("rtr", "factorial", "knn", "krr"), default="rtr")
     parser.set_defaults(patience=18)
     args = parser.parse_args()
     if args.output_dir.exists() or not args.split_manifest.is_file():
