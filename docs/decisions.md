@@ -1437,3 +1437,22 @@ These are unresolved choices, not adopted decisions:
   consistente y la ablación muestra un aporte de la interacción. El
   [runner](../run_rq1_joint_baselines.py) pasó la prueba en CPU. La
   evaluación de los cinco seeds en Morel está en curso.
+
+
+### D-056 — Acotar el piloto factorial y probar vecinos en RQ1
+
+- **Factorial, seed 1:** Para λ = 0.1/0.5/0.9, el factorial gana
+  +0.0019/+0.0390/+0.0394 frente al aditivo y queda
+  −0.0492/−0.0159/−0.0075 frente a Lite en el mismo split. Si el seed 2
+  vuelve a quedar por debajo de Lite en los tres regímenes, cierro el
+  piloto con dos seeds y archivo ambos como evidencia exploratoria.
+  El resultado del seed 2 queda pendiente.
+- **Siguiente candidato:** Pruebo kNN con similitud coseno entre consultas.
+  Estimo la recompensa de cada una de las 36 acciones promediando sus
+  resultados entre vecinos del split de entrenamiento. Selecciono k
+  entre 1, 4, 8, 16, 32 y 64 por recompensa de validación para cada λ.
+  Mantengo los splits y la escala de RQ1 y reutilizo los resultados de
+  Lite y RTR.
+- **Ejecución:** `--experiment knn` en el
+  [runner](../run_rq1_joint_baselines.py). Pasó la prueba de extremo a
+  extremo en CPU para los tres λ. Queda pendiente la corrida real.
