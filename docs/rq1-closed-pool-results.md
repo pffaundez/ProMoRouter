@@ -54,3 +54,19 @@ improves performance at approximately the same mean cost. At λ=0.5 and
 0.9 it improves performance and reduces mean cost. This supports joint
 selection over model-only routing with Direct fixed. A control that selects
 the best fixed prompt on validation would test a broader claim.
+
+
+### TorchScript warning during Cross-Attention runs
+
+On Morel, I observed a `FutureWarning` from `torch/jit/_script.py:1491`
+in the Python 3.11 environment used for Cross-Attention. PyTorch reports
+that `torch.jit.script` is deprecated and suggests `torch.compile` or
+`torch.export`. The runs continued after the warning. The warning location
+identifies where PyTorch emitted it. The calling module remains unverified.
+
+For a rerun, I record the repository commit, Python, PyTorch and PyG
+versions, PyTorch CUDA build, NVIDIA driver, GPU model, seed and split
+manifest hash. I keep the run log and verify that each seed wrote its
+`results.json` with all three cost regimes. If a later dependency update
+turns the warning into a failure, I capture the full traceback in a
+separate diagnostic run before changing the environment.
