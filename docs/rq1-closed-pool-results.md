@@ -23,3 +23,34 @@ Each cell reports the mean ± sample standard deviation across five seeds. **P**
 Joint Flat-MLP achieves the highest mean reward among non-oracle methods in all three regimes. It exceeds GraphRouter Direct in 5/5 seeds and the best fixed pair in 4/5 seeds at each λ. The joint GNN exceeds GraphRouter Direct in 2/5, 5/5, and 5/5 seeds as λ increases, and ranks below Joint Flat-MLP in all 15 seed–regime comparisons. The joint methods score 36 prompt–model pairs, while GraphRouter Direct scores nine models under the Direct prompt. The joint oracle's mean reward exceeds the Direct oracle's by 0.13298, 0.15405, and 0.17358 across the three regimes.
 
 I recalculated P, C, and R from the saved decisions and verified that all 28,692 cost proxies match the recorded token totals. Verifying that multi-call strategies capture every call remains pending.
+
+
+## Matched Lite Direct control and extended comparison
+
+I trained Lite Direct separately for each seed and cost regime, fixing Direct
+before training and allowing the model to vary by query. It scores nine
+actions per query. Joint Lite scores 36 actions with the same model family,
+data partitions, cost reference and validation-reward selection rule. I
+verified all five files in `rq1_lite_direct.zip` against the original Joint
+Lite outputs and checked all 121 paired test queries in each split.
+
+| Method | Mean reward, λ=0.1 | λ=0.5 | λ=0.9 |
+|---|---:|---:|---:|
+| Joint Lite | 0.53779 | 0.44126 | 0.39395 |
+| Lite Direct | 0.46198 | 0.37423 | 0.30200 |
+| RTR adapted | 0.52532 | 0.43594 | 0.38807 |
+| kNN | 0.51384 | 0.45026 | 0.38298 |
+| KRR | 0.53372 | 0.44444 | 0.40032 |
+| XGBoost | 0.50999 | 0.41184 | 0.33014 |
+
+| λ | Lite Direct mean P | Mean C | Mean R | Joint Lite − Lite Direct mean ± sample SD | Joint wins |
+|---:|---:|---:|---:|---:|---:|
+| 0.1 | 0.48683 | 0.24842 | 0.46198 | +0.07581 ± 0.02274 | 5/5 |
+| 0.5 | 0.47003 | 0.19160 | 0.37423 | +0.06702 ± 0.04738 | 5/5 |
+| 0.9 | 0.42648 | 0.13832 | 0.30200 | +0.09195 ± 0.02928 | 5/5 |
+
+Joint Lite improves reward in all 15 matched comparisons. At λ=0.1 it
+improves performance at approximately the same mean cost. At λ=0.5 and
+0.9 it improves performance and reduces mean cost. This supports joint
+selection over model-only routing with Direct fixed. A control that selects
+the best fixed prompt on validation would test a broader claim.
