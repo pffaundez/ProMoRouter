@@ -70,3 +70,22 @@ manifest hash. I keep the run log and verify that each seed wrote its
 `results.json` with all three cost regimes. If a later dependency update
 turns the warning into a failure, I capture the full traceback in a
 separate diagnostic run before changing the environment.
+
+
+## Cross-Attention results
+
+I verified the five seeds in `rq1_cross_attention.zip` against the frozen
+Lite runs. The dataset, partitions, 121 test queries per split, action order
+and cost reference matched. Each Cross-Attention model has 312,705 parameters.
+
+| λ | Cross-Attention P | C | R | Joint Lite R | Cross-Attention − Lite, mean ± sample SD | Cross-Attention wins |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0.1 | 0.56439 | 0.24650 | 0.53974 | 0.53779 | +0.00195 ± 0.00461 | 4/5 |
+| 0.5 | 0.52521 | 0.16931 | 0.44055 | 0.44126 | −0.00070 ± 0.04486 | 2/5 |
+| 0.9 | 0.45097 | 0.09140 | 0.36871 | 0.39395 | −0.02524 ± 0.02206 | 0/5 |
+
+Cross-Attention has the highest mean reward among the evaluated non-oracle
+methods at λ=0.1. kNN and KRR retain the highest means at λ=0.5 and 0.9,
+respectively. I retain Joint Lite as the primary method. The tested
+attention configuration offers a small gain in the performance-first
+regime and loses to Lite on all five cost-sensitive splits.
