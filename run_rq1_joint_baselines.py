@@ -147,7 +147,37 @@ class FactorialRouter(nn.Module):
         return scores
 
 
-def factorial_predictions(fit, validation, test, tables, lo, hi, args):
+class CrossAttentionRouter(nn.Module):
+    """Condition the representation of each prompt–model pair on the query."""
+
+    def __init__(self, feature_dims):
+        super().__init__()
+        self.feature_dims = feature_dims
+        width = 128
+        query_dim, prompt_dim, model_dim = feature_dims
+        self.query_projection = nn.Linear(query_dim, width)
+        self.prompt_projection = nn.Linear(prompt_dim, width)
+        self.model_projection = nn.Linear(model_dim, width)
+        self.attention = nn.MultiheadAttention(width, 4, batch_first=True)
+        self.scorer = nn.Sequential(
+            nn.LayerNorm(width),
+            nn.Linear(width, width),
+            nn.GELU(),
+            nn.Dropout(0.10),
+            nn.Linear(width, 1),
+        )
+
+    def forward(self, features):
+        query, prompt, model = features.split(self.feature_dims, dim=-1)
+        shape = features.shape[:-1]
+        q = self.query_projection(query).reshape(-1, 1, 128)
+        tokens = torch.stack((self.prompt_projection(prompt), self.model_projection(model)), dim=-2)
+        tokens = tokens.flatten(0, -3)
+        context, _ = self.attention(q, tokens, tokens, need_weights=False)
+        return self.scorer(q + context).reshape(shape)
+
+
+def learned_predictions(fit, validation, test, tables, lo, hi, args):
     device = torch.device(args.device)
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True)
@@ -158,14 +188,21 @@ def factorial_predictions(fit, validation, test, tables, lo, hi, args):
             vector(tables[3], MODELS[0], MODELS).numel())
     fit_y, val_y = [action_data(rows, PROMPTS, MODELS, lo, hi - lo).to(device)
                     for rows in (fit, validation)]
+    if args.experiment == "attention":
+        variants = [("cross_attention", lambda: CrossAttentionRouter(dims), {"width": 128, "heads": 4})]
+    else:
+        variants = [
+            ("additive", lambda: FactorialRouter(dims, 0), {"interaction_rank": 0}),
+            ("factorial", lambda: FactorialRouter(dims, 8), {"interaction_rank": 8}),
+        ]
     predictions = {}
     for lam in LAMBDAS:
         train_reward = rewards(fit_y, lam)
         predictions[lam] = {}
-        for name, rank in (("additive", 0), ("factorial", 8)):
+        for name, make_model, config in variants:
             torch.manual_seed(args.seed)
             rng = torch.Generator().manual_seed(args.seed)
-            net = FactorialRouter(dims, rank).to(device)
+            net = make_model().to(device)
             optimizer = torch.optim.AdamW(net.parameters(), lr=0.0005, weight_decay=0.0001)
             best_reward, stale = -float("inf"), 0
             for epoch in range(1, (1 if args.smoke else 80) + 1):
@@ -177,6 +214,9 @@ def factorial_predictions(fit, validation, test, tables, lo, hi, args):
                     weights = deepcopy(net.state_dict())
                 else:
                     stale += 1
+                if args.experiment == "attention" and (epoch == 1 or epoch % 5 == 0):
+                    print(f"Cross-Attention lambda={lam:g} epoch={epoch} "
+                          f"validation_R={reward:.5f} best={best_reward:.5f}", flush=True)
                 if stale >= args.patience:
                     break
             if not torch.isfinite(torch.tensor(best_reward)):
@@ -186,9 +226,11 @@ def factorial_predictions(fit, validation, test, tables, lo, hi, args):
                 scores = net.eval()(test_x).cpu()
             if not torch.isfinite(scores).all():
                 raise ValueError(f"Nonfinite {name} scores for lambda {lam}")
-            predictions[lam][name] = (
-                scores, dict(best_epoch=best_epoch, validation_R=best_reward, interaction_rank=rank)
-            )
+            metadata = dict(best_epoch=best_epoch, validation_R=best_reward, **config)
+            if args.experiment == "attention":
+                metadata["parameters"] = sum(parameter.numel() for parameter in net.parameters())
+                print(f"Cross-Attention lambda={lam:g}: selected epoch {best_epoch}", flush=True)
+            predictions[lam][name] = scores, metadata
     return predictions
 
 
@@ -378,7 +420,7 @@ def run(args):
     embedding_dir = args.data_root / "router"
     queries = load_table(embedding_dir / "query_embeddings.pt")
     tables = (queries, None, None, None)
-    if args.experiment in ("rtr", "factorial"):
+    if args.experiment in ("rtr", "factorial", "attention"):
         tables = (queries, None, load_table(embedding_dir / "prompt_embeddings.pt"),
                   load_table(embedding_dir / "model_embeddings.pt"))
     if not isinstance(queries, dict) or set(qids) - queries.keys():
@@ -386,7 +428,7 @@ def run(args):
 
     fit_rows, val_rows = ([row for row in rows if row["qid"] in qids]
                           for qids in (train, val))
-    fit_predict = {"rtr": rtr_predictions, "factorial": factorial_predictions,
+    fit_predict = {"rtr": rtr_predictions, "factorial": learned_predictions, "attention": learned_predictions,
                    "knn": neighbor_predictions, "krr": kernel_predictions,
                    "trees": tree_predictions}[args.experiment]
     predictions = fit_predict(fit_rows, val_rows, test_rows, tables, lo, hi, args)
@@ -451,7 +493,7 @@ def main():
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--smoke", action="store_true")
-    parser.add_argument("--experiment", choices=("rtr", "factorial", "knn", "krr", "trees"), default="rtr")
+    parser.add_argument("--experiment", choices=("rtr", "factorial", "knn", "krr", "trees", "attention"), default="rtr")
     parser.set_defaults(patience=18)
     args = parser.parse_args()
     if args.output_dir.exists() or not args.split_manifest.is_file():
