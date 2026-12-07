@@ -89,3 +89,28 @@ methods at λ=0.1. kNN and KRR retain the highest means at λ=0.5 and 0.9,
 respectively. I retain Joint Lite as the primary method. The tested
 attention configuration offers a small gain in the performance-first
 regime and loses to Lite on all five cost-sensitive splits.
+
+## Best fixed prompt control
+
+I evaluated Lite with one prompt selected on validation for each seed and
+cost regime. The model still varies by query. I checked the five result
+files in `rq1_lite_best_fixed.zip` and verified that the selected prompt
+maximizes the recorded validation reward and is fixed across all 121
+test queries in each run. The Joint Lite comparison uses the paired
+contrasts saved by the runner, which validates the reference split and
+cost scale. The original Joint Lite JSONs were unavailable for a fresh
+independent provenance check in this consolidation.
+
+| λ | Best fixed mean P | Mean C | Mean R | Joint Lite mean R | Joint − best fixed mean ± sample SD | Joint wins |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0.1 | 0.52732 | 0.22461 | 0.50486 | 0.53779 | +0.03293 ± 0.04783 | 4/5 |
+| 0.5 | 0.51682 | 0.16338 | 0.43513 | 0.44126 | +0.00613 ± 0.03346 | 4/5 |
+| 0.9 | 0.47154 | 0.10001 | 0.38153 | 0.39395 | +0.01241 ± 0.03283 | 3/5 |
+
+Validation selects Decompose for seed 1 and SelfCheck for seeds 2–5 at
+every λ. Joint Lite wins 11 of the 15 paired comparisons, with positive
+mean differences in all three cost regimes. The largest mean gain is
+in the performance-first regime. The balanced result is close and
+varies across splits. The best validation-selected fixed prompt closes
+much of the gap observed against Direct, so I include both matched
+controls in the paper and qualify the claim accordingly.
