@@ -1555,3 +1555,23 @@ These are unresolved choices, not adopted decisions:
   La prueba de extremo a extremo en CPU pasó para los tres λ. Queda
   pendiente la corrida real en la GPU física 3 y la comparación con Lite,
   RTR, kNN y KRR.
+
+
+### D-065 — Evaluar transferencia a tareas con leave-one-task-out
+
+- Hago cuatro folds. Retengo íntegramente GSM8K, HotpotQA, SQuAD o Alpaca
+  para test. Por cada tarea conocida, separo un 15 % para validación con
+  el seed fijado y uso el resto para entrenamiento. Calculo la escala
+  de coste exclusivamente con entrenamiento.
+- Comparo Lite conjunto (36 parejas) con Lite de prompt fijo (nueve
+  modelos). Entreno un control por prompt y selecciono el mejor por
+  recompensa en validación. Congelo ambos routers para evaluar la tarea
+  retenida. Reporto P, C, R y la diferencia pareada por tarea, con una
+  media que pesa igual cada fold. Incluyo un oráculo conjunto y otro
+  restringido al prompt elegido en validación.
+- El piloto usa λ=0.5 y seed 1. Son cuatro archivos de resultados y
+  veinte entrenamientos del router. Reutilizo el log de inferencia.
+  El [runner](../run_rq1_leave_one_task_out.py) está en
+  `experiment/unseen-6x3`, donde están sus dependencias de RQ1.
+  Verifiqué las cuatro particiones con datos sintéticos. La ejecución
+  completa en Morel queda pendiente.
