@@ -45,7 +45,7 @@ class RTRPredictor(nn.Module):
         ), dim=-1))
 
 
-def rtr_predictions(fit, validation, test, tables, lo, hi, args):
+def rtr_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMBDAS):
     device = torch.device(args.device)
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.manual_seed(args.seed)
@@ -80,7 +80,7 @@ def rtr_predictions(fit, validation, test, tables, lo, hi, args):
                 costs.reshape(features.shape[:-1]))
 
     best = {}
-    stale = dict.fromkeys(LAMBDAS, 0)
+    stale = dict.fromkeys(lambdas, 0)
     for epoch in range(1, (1 if args.smoke else 100) + 1):
         for batch in torch.randperm(len(fit_x), generator=rng).split(32):
             indices = batch.to(device)
@@ -93,7 +93,7 @@ def rtr_predictions(fit, validation, test, tables, lo, hi, args):
             optimizer.step()
 
         predicted_p, predicted_c = score(val_x)
-        for lam in LAMBDAS:
+        for lam in lambdas:
             if stale[lam] >= args.patience:
                 continue
             reward = validation_reward(predicted_p - lam * predicted_c, val_y, lam)
@@ -177,7 +177,7 @@ class CrossAttentionRouter(nn.Module):
         return self.scorer(q + context).reshape(shape)
 
 
-def learned_predictions(fit, validation, test, tables, lo, hi, args):
+def learned_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMBDAS):
     device = torch.device(args.device)
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True)
@@ -196,7 +196,7 @@ def learned_predictions(fit, validation, test, tables, lo, hi, args):
             ("factorial", lambda: FactorialRouter(dims, 8), {"interaction_rank": 8}),
         ]
     predictions = {}
-    for lam in LAMBDAS:
+    for lam in lambdas:
         train_reward = rewards(fit_y, lam)
         predictions[lam] = {}
         for name, make_model, config in variants:
@@ -242,7 +242,7 @@ def normalized_queries(rows, query_table, device):
 
 
 @torch.inference_mode()
-def neighbor_predictions(fit, validation, test, tables, lo, hi, args):
+def neighbor_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMBDAS):
     """Estimate each action's reward from cosine-nearest training queries."""
     device = torch.device(args.device)
     query_table = tables[0]
@@ -256,7 +256,7 @@ def neighbor_predictions(fit, validation, test, tables, lo, hi, args):
     fit_y, val_y = [action_data(rows, PROMPTS, MODELS, lo, hi - lo).to(device)
                     for rows in (fit, validation)]
     predictions = {}
-    for lam in LAMBDAS:
+    for lam in lambdas:
         train_reward = rewards(fit_y, lam)
         validation_scores = train_reward[val_neighbors].cumsum(dim=1)
         validation_by_k = {
@@ -273,7 +273,7 @@ def neighbor_predictions(fit, validation, test, tables, lo, hi, args):
 
 
 @torch.inference_mode()
-def kernel_predictions(fit, validation, test, tables, lo, hi, args):
+def kernel_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMBDAS):
     """Fit RBF kernel ridge predictors of performance and cost for each action."""
     device = torch.device(args.device)
     fit_x, val_x, test_x = [
@@ -305,7 +305,7 @@ def kernel_predictions(fit, validation, test, tables, lo, hi, args):
             weights = torch.cholesky_solve(centered, torch.linalg.cholesky(system))
             val_outcomes = (val_kernel @ weights + target_mean).reshape(*val_y.shape[:-1], 2)
             metrics = {lam: validation_reward(rewards(val_outcomes, lam), val_y, lam)
-                       for lam in LAMBDAS}
+                       for lam in lambdas}
             validation_grid.append(dict(bandwidth=bandwidth, ridge=ridge, rewards=metrics))
             for lam, metric in metrics.items():
                 if lam not in best or metric > best[lam][0]:
