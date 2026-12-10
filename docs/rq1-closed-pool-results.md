@@ -114,3 +114,23 @@ in the performance-first regime. The balanced result is close and
 varies across splits. The best validation-selected fixed prompt closes
 much of the gap observed against Direct, so I include both matched
 controls in the paper and qualify the claim accordingly.
+
+## Router compute benchmark
+
+Five paired splits at λ=0.5 on Morel GPU 3 (NVIDIA H100), with 121 test
+queries and 36 actions per split, PyTorch 2.14.0+cu130. Times and peak
+allocated device memory exclude embedding encoding and LLM generation.
+The following means give equal weight to splits.
+
+| Method | Parameters | Fit s | Fit MiB | Setup ms | Batch-1 p50 ms | Batch-1 p95 ms | Batch-1 MiB | Batch-16 queries/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Lite | 526081 | 88.47 | 250.51 | 4.88 | 0.224 | 0.248 | 68.91 | 63814 |
+| RTR adapted | 2954627 | 110.79 | 345.96 | 0.95 | 0.432 | 0.458 | 87.85 | 32692 |
+| Joint GNN | 21260 | 12.55 | 120.11 | 97.93 | 2.284 | 2.337 | 116.46 | 6619 |
+
+The measured parameter count supersedes the earlier analytical estimate
+for Joint GNN. Lite has the lowest warm routing latency and allocated
+memory. Joint GNN has the lowest fit time and training memory. The fit
+comparison covers one cost regime and each method's existing training
+protocol. Batch-1 and batched inference selected identical actions for
+all 15 runs. Source: `rq1_router_benchmark.zip`.
