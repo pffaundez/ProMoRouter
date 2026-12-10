@@ -45,13 +45,13 @@ class RTRPredictor(nn.Module):
         ), dim=-1))
 
 
-def rtr_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMBDAS):
+def rtr_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMBDAS, return_models=False):
     device = torch.device(args.device)
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.manual_seed(args.seed)
     torch.use_deterministic_algorithms(True)
-    fit_x, val_x, test_x = [mlp_features(rows, MODELS, tables, device)
-                            for rows in (fit, validation, test)]
+    fit_x, val_x = [mlp_features(rows, MODELS, tables, device)
+                    for rows in (fit, validation)]
     fit_y, val_y = [action_data(rows, PROMPTS, MODELS, lo, hi - lo).to(device)
                     for rows in (fit, validation)]
     fit_x = fit_x.flatten(0, 2)
@@ -105,6 +105,15 @@ def rtr_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMB
         if all(count >= args.patience for count in stale.values()):
             break
 
+    if return_models:
+        if len(lambdas) != 1:
+            raise ValueError('Returning RTR models requires exactly one cost regime')
+        _, epoch, quality_weights, cost_weights = best[lambdas[0]]
+        quality.load_state_dict(quality_weights)
+        cost.load_state_dict(cost_weights)
+        return quality.eval().requires_grad_(False), cost.eval().requires_grad_(False), epoch
+
+    test_x = mlp_features(test, MODELS, tables, device)
     predictions = {}
     for lam, (reward, epoch, quality_weights, cost_weights) in best.items():
         quality.load_state_dict(quality_weights)
