@@ -10,6 +10,7 @@ BBH_URL = (
     "bbh/logical_deduction_five_objects.json"
 )
 MMLU_REVISION = "fbe3e0e126ff71e5be08477d51d7482acc708062"
+MMLU_TEST_FILE = "professional_law/test/0000.parquet"
 ENCODER = "intfloat/e5-large-v2"
 FINAL_INSTRUCTION = "End your response with the letter of the selected option on its own line."
 
@@ -48,6 +49,7 @@ def main():
         parser.error("Choose a new output directory")
 
     from datasets import load_dataset
+    from huggingface_hub import hf_hub_download
     from sentence_transformers import SentenceTransformer
     import torch
 
@@ -56,7 +58,11 @@ def main():
     else:
         with urlopen(BBH_URL, timeout=60) as response:
             bbh_raw = response.read()
-    mmlu = load_dataset("cais/mmlu", "professional_law", split="test", revision=MMLU_REVISION)
+    mmlu_path = hf_hub_download(
+        repo_id="cais/mmlu", repo_type="dataset", revision=MMLU_REVISION,
+        filename=MMLU_TEST_FILE,
+    )
+    mmlu = load_dataset("parquet", data_files={"test": mmlu_path}, split="test")
     rows = make_queries(json.loads(bbh_raw)["examples"], mmlu)
     encoder = SentenceTransformer(ENCODER, device=args.device)
     vectors = encoder.encode([r["query_text"] for r in rows], convert_to_tensor=True,
@@ -73,7 +79,8 @@ def main():
     torch.save({r["qid"]: v.cpu() for r, v in zip(rows, vectors)},
                args.output_dir / "query_embeddings.pt")
     manifest = dict(bbh_source=BBH_URL, bbh_sha256=hashlib.sha256(bbh_raw).hexdigest(),
-                    mmlu_revision=MMLU_REVISION, queries_sha256=hashlib.sha256(raw).hexdigest(),
+                    mmlu_revision=MMLU_REVISION, mmlu_test_file=MMLU_TEST_FILE,
+                    queries_sha256=hashlib.sha256(raw).hexdigest(),
                     encoder=ENCODER, normalize_embeddings=True,
                     counts={t: sum(r["task"] == t for r in rows) for t in sorted({r["task"] for r in rows})})
     (args.output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
