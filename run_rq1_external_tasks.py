@@ -26,11 +26,12 @@ BASELINES = dict(rtr=rtr_predictions, knn=neighbor_predictions,
                  krr=kernel_predictions, attention=learned_predictions)
 
 
-def read_log(raw):
+def read_log(raw, *, require_outcomes=True):
     rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
     if not rows or len({row["qid"] for row in rows}) != len(rows):
         raise ValueError("An interaction log must contain unique queries")
-    require_complete_action_space(rows, PROMPTS, MODELS)
+    if require_outcomes:
+        require_complete_action_space(rows, PROMPTS, MODELS)
     return rows
 
 
@@ -40,8 +41,9 @@ def run(args):
     torch.backends.cudnn.benchmark = False
     device = torch.device(args.device)
     source_raw = (args.data_root / LOG_DIR / "router_bipartite_qnorm_complete.jsonl").read_bytes()
-    target_raw = args.external_log.read_bytes()
-    source, target = map(read_log, (source_raw, target_raw))
+    target_raw = (args.route_queries or args.external_log).read_bytes()
+    source = read_log(source_raw)
+    target = read_log(target_raw, require_outcomes=args.route_queries is None)
     source_qids = {r["qid"] for r in source}
     tasks = sorted({r["task"] for r in target})
     if len(tasks) not in (2, 3) or set(tasks) & {r["task"] for r in source}:
@@ -143,6 +145,26 @@ def run(args):
                 raise ValueError(f"Baseline replay changed original decisions: {name}")
             settings[name]["source_decisions_verified"] = True
 
+    if args.route_queries is not None:
+        selections = {}
+        requests = {}
+        for name, scores in predictions.items():
+            decisions = []
+            for row, index in zip(target, scores[len(test):].flatten(1).argmax(1).tolist()):
+                prompt_idx, model_idx = divmod(index, len(MODELS))
+                choice = dict(qid=row["qid"], task=row["task"], prompt=PROMPTS[prompt_idx],
+                              model=MODELS[model_idx])
+                decisions.append(choice)
+                key = (choice["qid"], choice["prompt"], choice["model"])
+                requests[key] = dict(choice, query_text=row["query_text"])
+            selections[name] = decisions
+        return dict(**provenance, protocol="rq3_external_routes_v1", lambda_cost=lam,
+                    queries_sha256=hashlib.sha256(target_raw).hexdigest(),
+                    external_embeddings_sha256=hashlib.sha256(
+                        args.external_query_embeddings.read_bytes()).hexdigest(),
+                    settings=settings, source_replay=original_replay,
+                    selections=selections, requests=list(requests.values()))
+
     by_task = {}
     for task in tasks:
         indices = [i for i, row in enumerate(target) if row["task"] == task]
@@ -168,9 +190,12 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("data-root", "split-manifest", "reference", "external-log",
+    for name in ("data-root", "split-manifest", "reference",
                  "external-query-embeddings", "output"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--external-log", type=Path)
+    inputs.add_argument("--route-queries", type=Path)
     parser.add_argument("--baseline-reference", type=Path, nargs="*", default=[])
     parser.add_argument("--baselines", choices=tuple(BASELINES), nargs="*",
                         default=list(BASELINES))
