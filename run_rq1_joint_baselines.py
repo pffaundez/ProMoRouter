@@ -186,12 +186,15 @@ class CrossAttentionRouter(nn.Module):
         return self.scorer(q + context).reshape(shape)
 
 
-def learned_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMBDAS):
+def learned_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=LAMBDAS, return_model=False):
     device = torch.device(args.device)
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True)
-    fit_x, val_x, test_x = [mlp_features(rows, MODELS, tables, device)
-                            for rows in (fit, validation, test)]
+    if return_model and (args.experiment != "attention" or len(lambdas) != 1):
+        raise ValueError("Returning the Cross-Attention checkpoint requires one cost regime")
+    fit_x, val_x = [mlp_features(rows, MODELS, tables, device) for rows in (fit, validation)]
+    if not return_model:
+        test_x = mlp_features(test, MODELS, tables, device)
     dims = (vector(tables[0], fit[0]["qid"], ()).numel(),
             vector(tables[2], PROMPTS[0], PROMPTS).numel(),
             vector(tables[3], MODELS[0], MODELS).numel())
@@ -231,6 +234,8 @@ def learned_predictions(fit, validation, test, tables, lo, hi, args, *, lambdas=
             if not torch.isfinite(torch.tensor(best_reward)):
                 raise ValueError(f"No finite validation reward for {name}, lambda {lam}")
             net.load_state_dict(weights)
+            if return_model:
+                return net.eval().requires_grad_(False), best_epoch
             with torch.no_grad():
                 scores = net.eval()(test_x).cpu()
             if not torch.isfinite(scores).all():
