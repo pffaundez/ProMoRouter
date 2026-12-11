@@ -1603,3 +1603,16 @@ These are unresolved choices, not adopted decisions:
 - Verifiqué la generación del JSON con las cuatro descripciones
   documentadas y el rechazo de textos modificados. El cotejo con el pack
   de Morel y la evaluación completa quedan pendientes.
+
+### RQ4 · Sensibilidad a las descripciones de modelos (2026-12-11)
+
+- Extiendo el piloto al eje de modelos con los mismos cinco splits, tres
+  routers y λ=0.5. Mantengo fijos los prompts y comparo el ranking de modelos
+  para un mismo prompt, los cambios de pareja y la recompensa pareada.
+- Genero el manifiesto con `prepare_rq4_model_descriptions.py`, que coteja
+  los nueve textos originales del pack con los documentados. Comparo una
+  paráfrasis, una versión estructurada y una versión que añade únicamente
+  el identificador público exacto del checkpoint al texto estructurado.
+  Este último contraste mide el efecto de incluir ese identificador.
+- Verifiqué la generación de las 27 variantes contra los textos documentados.
+  El cotejo con los embeddings de Morel y las corridas quedan pendientes.
