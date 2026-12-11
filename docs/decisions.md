@@ -1575,3 +1575,31 @@ These are unresolved choices, not adopted decisions:
   `experiment/unseen-6x3`, donde están sus dependencias de RQ1.
   Verifiqué las cuatro particiones con datos sintéticos. La ejecución
   completa en Morel queda pendiente.
+
+
+### D-067 — Evaluar el efecto de las descripciones de candidatos en RQ4
+
+- Formulo RQ4 como un experimento independiente sobre cómo la redacción
+  y el contenido de las descripciones de prompts y modelos afectan el
+  ranking y la recompensa. Decidiré su inclusión en el paper después
+  de ver los resultados.
+- Comparo Lite, Cross-Attention y Joint GNN en los cinco splits de RQ1
+  a λ=0.5. Ajusto una vez cada router con las descripciones originales,
+  congelo los pesos y cambio una clase de candidato por vez. Mantengo
+  las acciones ejecutadas, la escala de coste y el log observados. En
+  Joint GNN mantengo la topología y los atributos de aristas.
+- Uso el pack original de Morel como referencia. Comparo una paráfrasis
+  equivalente, una descripción estructurada con la misma información
+  y una versión enriquecida con atributos verificables. El contraste
+  enriquecida frente a estructurada mide el aporte del contenido extra.
+  Empiezo por los cuatro prompts. Las descripciones de modelos quedan
+  para una fase posterior, con atributos de sus fichas oficiales.
+- El [preparador](../prepare_rq4_descriptions.py) compara los textos de
+  Morel con los documentados y genera `data/router/rq4_descriptions.json`.
+  El [runner](../run_rq4_candidate_descriptions.py) verifica el encoder
+  contra los embeddings originales y reporta cambios de acción, recompensa
+  pareada, pérdida frente al oráculo y ranking al fijar el otro componente
+  de la pareja. No requiere generar nuevas respuestas de los LLMs.
+- Verifiqué la generación del JSON con las cuatro descripciones
+  documentadas y el rechazo de textos modificados. El cotejo con el pack
+  de Morel y la evaluación completa quedan pendientes.
