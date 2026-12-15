@@ -1,6 +1,7 @@
 """Generate and log only the prompt–model actions selected for RQ3."""
 import argparse
 from collections import Counter
+from collections.abc import Mapping
 import fcntl
 import hashlib
 import json
@@ -37,10 +38,20 @@ def load_requests(raw, models, templates):
 def render(tokenizer, template, query):
     prompt = template.format(subquery=query, context_block="")
     if getattr(tokenizer, "chat_template", None):
-        return tokenizer.apply_chat_template(
+        encoded = tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}], tokenize=True, add_generation_prompt=True,
         )
-    return tokenizer.encode(prompt)
+    else:
+        encoded = tokenizer.encode(prompt)
+    if isinstance(encoded, Mapping):
+        encoded = encoded["input_ids"]
+    if hasattr(encoded, "tolist"):
+        encoded = encoded.tolist()
+    if len(encoded) == 1 and isinstance(encoded[0], (list, tuple)):
+        encoded = encoded[0]
+    if not encoded or any(not isinstance(token, int) for token in encoded):
+        raise ValueError("Expected token IDs for one rendered query")
+    return list(encoded)
 
 
 def transformers_backend(hf_id, max_new_tokens):
@@ -58,7 +69,14 @@ def transformers_backend(hf_id, max_new_tokens):
         pad = tokenizer.eos_token_id
     if pad is None:
         raise ValueError(f"No padding or EOS token for {hf_id}")
-    device = model.get_input_embeddings().weight.device
+    embeddings = model.get_input_embeddings()
+    device = embeddings.weight.device
+    if device.type == "meta":
+        # Accelerate materializes offloaded embeddings on the execution device.
+        execution_device = getattr(getattr(embeddings, "_hf_hook", None), "execution_device", None)
+        if execution_device is None:
+            execution_device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        device = torch.device(execution_device)
 
     @torch.inference_mode()
     def predict(inputs):
