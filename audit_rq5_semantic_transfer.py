@@ -66,7 +66,8 @@ def diagnostic(truth, seen, original, anonymous, families):
         for name, weights in matrices(source, [model], original, anonymous, families).items():
             if not name.endswith("_weights"):
                 continue
-            predicted = available @ truth.new_tensor(weights).squeeze(1)
+            model_weights = truth.new_tensor(weights).reshape(1, 1, len(source), 1)
+            predicted = (available * model_weights).sum(dim=2)
             for metric, actual, scores in (
                 ("P", target[..., 0], predicted[..., 0]),
                 ("R", target[..., 0] - 0.5 * target[..., 1],
